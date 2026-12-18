@@ -9,15 +9,16 @@ from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_s
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
+
 def build_pipeline(features):
     numeric = features.select_dtypes(include=["number", "bool"]).columns.tolist()
     categorical = [c for c in features.columns if c not in numeric]
     numeric_pipeline = Pipeline([
-        ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+        ("imputer", SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)),
         ("scaler", StandardScaler()),
     ])
     categorical_pipeline = Pipeline([
-        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("imputer", SimpleImputer(strategy="most_frequent", keep_empty_features=True)),
         ("encoder", OneHotEncoder(handle_unknown="ignore", min_frequency=0.001)),
     ])
     transformers = []
@@ -31,6 +32,7 @@ def build_pipeline(features):
         ("classifier", LogisticRegression(max_iter=1000, class_weight="balanced", solver="saga", n_jobs=-1)),
     ])
 
+
 def evaluate(model, features, target):
     probabilities = model.predict_proba(features)[:, 1]
     predictions = (probabilities >= 0.5).astype("int8")
@@ -43,8 +45,10 @@ def evaluate(model, features, target):
         "accuracy_at_0_5": float(accuracy_score(target, predictions)),
         "precision_at_0_5": float(precision_score(target, predictions, zero_division=0)),
         "recall_at_0_5": float(recall_score(target, predictions, zero_division=0)),
+        "f1_at_0_5": float(f1_score(target, predictions, zero_division=0)),
         "default_rate": float(np.mean(target)),
     }
+
 
 def save_model(model, feature_columns, output_dir):
     directory = Path(output_dir)
