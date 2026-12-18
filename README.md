@@ -63,6 +63,8 @@ The accepted dataset's `issue_d` is used only for chronological splitting, not a
 
 The available LendingClub data dictionary is a field-description reference, not proof that every field was known at the exact underwriting decision point. Treat this model as an experimental application-time proxy until field lineage and timestamp availability are verified.
 
+A preliminary register covering all 151 accepted-loan columns is maintained in [`docs/feature_audit_register.csv`](docs/feature_audit_register.csv). It separates identifiers, target/split-only fields, likely post-origination fields, and candidate fields requiring timing or lineage verification. Its statuses are provisional: `CONDITIONAL` does not mean approved for modelling, and no field is marked application-time verified from the dataset dictionary alone. Update the register only when source documentation or timestamp-level evidence supports the decision.
+
 ## Temporal evaluation
 
 The default split is chronological:
