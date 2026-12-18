@@ -44,11 +44,24 @@ The binary target is derived from the accepted-loan `loan_status` field:
 
 This is a historical outcome model, not a complete probability-of-default model for every application state. The observed label definition and excluded statuses must be reported with every experiment.
 
-## Leakage controls
+## Feature availability and leakage controls
 
-The feature pipeline excludes the loan outcome, identifiers, payment outcomes, recoveries, collections, settlement fields, hardship outcomes, and post-origination payment dates. The issue month and year are retained as origination-time features.
+The model now uses an explicit application-time feature allowlist:
 
-The feature list should be reviewed against the dataset's data dictionary before interpreting model performance. Features that are only known after underwriting or origination must not be used for an application-time decision model.
+- `loan_amnt`
+- `dti`
+- `emp_length`
+- `zip_code`
+- `addr_state`
+- `title`
+
+All other columns are excluded by default. In particular, the model does not use assigned loan pricing or underwriting outputs (`int_rate`, `grade`, `sub_grade`, `installment`, `funded_amnt`), payment history, recoveries, collections, settlement fields, hardship outcomes, post-origination dates, or the outcome itself.
+
+The allowlist is deliberately limited to fields with corresponding rejected-application fields. Rejected columns are normalised to the accepted-data names before scoring. The accepted-data dictionary describes `loan_amnt` as the listed amount applied for, but notes that it can reflect a credit-department reduction; rejected `Amount Requested` is the requested amount. This semantic difference must be considered when interpreting rejected-applicant scores. The `dti`, employment, geography and title fields also require a source-version and timing review before production use.
+
+The accepted dataset's `issue_d` is used only for chronological splitting, not as a model feature. Its definition as the month funded is not interchangeable with the rejected dataset's application date.
+
+The available LendingClub data dictionary is a field-description reference, not proof that every field was known at the exact underwriting decision point. Treat this model as an experimental application-time proxy until field lineage and timestamp availability are verified.
 
 ## Temporal evaluation
 
