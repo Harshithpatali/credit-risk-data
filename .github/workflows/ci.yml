@@ -58,5 +58,13 @@ jobs:
           HF_S3_ENDPOINT_URL: ${{ secrets.HF_S3_ENDPOINT_URL }}
           HF_S3_BUCKET: ${{ secrets.HF_S3_BUCKET }}
         run: |
+          cd artifacts
+          sha256sum metrics.json feature_schema.json credit_risk_model.joblib > SHA256SUMS
+          cd ..
           aws --endpoint-url "$HF_S3_ENDPOINT_URL" s3 cp artifacts/ \
             "s3://$HF_S3_BUCKET/lendingclub/models/baseline/" --recursive
+          mkdir -p artifacts/readback
+          aws --endpoint-url "$HF_S3_ENDPOINT_URL" s3 cp \
+            "s3://$HF_S3_BUCKET/lendingclub/models/baseline/" artifacts/readback/ --recursive
+          cd artifacts/readback
+          sha256sum -c ../SHA256SUMS
