@@ -34,6 +34,20 @@ tests/
   test_split.py
 ```
 
+## Raw schema audit
+
+Run the manual **LendingClub Raw Schema Audit** workflow from the Actions tab. It downloads both raw files from the private Hugging Face bucket and profiles their headers plus a configurable sample of rows for missingness. The workflow publishes `raw_schema_profile.json` as an Actions artifact. This is a profiling-only use of rejected records; rejected outcomes are not used for training, tuning, calibration, threshold selection, or model selection.
+
+The audit script can also be run locally:
+
+```bash
+python scripts/profile_raw_schemas.py \
+  --accepted data/raw/accepted_2007_to_2018Q4.csv.gz \
+  --rejected data/raw/rejected_2007_to_2018Q4.csv.gz \
+  --sample-rows 50000 \
+  --output artifacts/raw_schema_profile.json
+```
+
 ## Target definition
 
 The binary target is derived from the accepted-loan `loan_status` field:
