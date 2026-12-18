@@ -1,6 +1,8 @@
 import numpy as np
 import pandas as pd
-from lendingclub.model import build_pipeline, evaluate
+
+from lendingclub.model import RANDOM_STATE, build_pipeline, evaluate
+
 
 def test_pipeline_fits_and_returns_probabilities():
     features = pd.DataFrame({
@@ -15,3 +17,5 @@ def test_pipeline_fits_and_returns_probabilities():
     metrics = evaluate(model, features, target)
     assert 0 <= metrics["roc_auc"] <= 1
     assert metrics["rows"] == 6
+    assert model.named_steps["classifier"].random_state == RANDOM_STATE
+    assert model.named_steps["classifier"].n_jobs is None
