@@ -1,13 +1,19 @@
 import json
 from pathlib import Path
+
 import joblib
 import numpy as np
+import sklearn
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+RANDOM_STATE = 42
+MAX_ITER = 5000
+TOLERANCE = 1e-4
 
 
 def build_pipeline(features):
@@ -29,8 +35,33 @@ def build_pipeline(features):
     preprocessor = ColumnTransformer(transformers=transformers, remainder="drop")
     return Pipeline([
         ("preprocessor", preprocessor),
-        ("classifier", LogisticRegression(max_iter=1000, class_weight="balanced", solver="saga", n_jobs=-1)),
+        ("classifier", LogisticRegression(
+            max_iter=MAX_ITER,
+            tol=TOLERANCE,
+            class_weight="balanced",
+            solver="saga",
+            random_state=RANDOM_STATE,
+        )),
     ])
+
+
+def model_metadata(model, feature_columns):
+    classifier = model.named_steps["classifier"]
+    iterations = np.asarray(classifier.n_iter_, dtype=int).tolist()
+    converged = bool(np.all(np.asarray(classifier.n_iter_) < classifier.max_iter))
+    return {
+        "scikit_learn_version": sklearn.__version__,
+        "estimator": "LogisticRegression",
+        "solver": classifier.solver,
+        "class_weight": classifier.class_weight,
+        "random_state": classifier.random_state,
+        "max_iter": classifier.max_iter,
+        "tolerance": classifier.tol,
+        "n_iter": iterations,
+        "converged": converged,
+        "convergence_status": "converged" if converged else "max_iter_reached",
+        "features": list(feature_columns),
+    }
 
 
 def evaluate(model, features, target):
@@ -54,4 +85,6 @@ def save_model(model, feature_columns, output_dir):
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, directory / "credit_risk_model.joblib", compress=3)
-    (directory / "feature_schema.json").write_text(json.dumps({"features": feature_columns}, indent=2))
+    (directory / "feature_schema.json").write_text(
+        json.dumps({"features": feature_columns}, indent=2)
+    )
