@@ -48,7 +48,7 @@ The field descriptions associate `fico_range_low` and `fico_range_high` with ori
 ## Decision for the current model
 
 - Keep the six-feature baseline unchanged.
-- Do not add `annual_inc`, `home_ownership`, `purpose`, or bureau fields to `APPLICATION_FEATURES yet.
+- Do not add `annual_inc`, `home_ownership`, `purpose`, or bureau fields to `APPLICATION_FEATURES` yet.
 - `annual_inc` and `purpose` are promising accepted-only candidates, not verified features.
 - `home_ownership` is held because its source may be borrower registration or credit-report-derived.
 - Bureau-derived fields remain held until pull-time lineage is established.
