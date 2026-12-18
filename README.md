@@ -18,6 +18,7 @@ Raw source files are stored outside Git in the private Hugging Face Storage Buck
 ```
 .github/workflows/
   ci.yml
+  linear-ensemble-experiment.yml
   huggingface-storage-test.yml
   lendingclub-kaggle-to-hf.yml
 src/lendingclub/
@@ -25,12 +26,15 @@ src/lendingclub/
   data.py
   features.py
   model.py
+  ensemble.py
   score_rejected.py
   split.py
   train.py
+  train_ensemble.py
 tests/
   test_features.py
   test_model.py
+  test_ensemble.py
   test_split.py
 ```
 
@@ -102,9 +106,18 @@ pytest -q
 python -m lendingclub.train --input data/accepted_2007_to_2018Q4.csv.gz --output artifacts
 ```
 
+## Perceptron + Logistic Regression ensemble experiment
+
+A separate stacking experiment is implemented in [docs/linear_ensemble_experiment.md](docs/linear_ensemble_experiment.md). It trains Logistic Regression and Perceptron base learners on the same feature table and combines their out-of-fold scores with a Logistic Regression meta-estimator. The Perceptron decision margin is not treated as a probability.
+
+The first run deliberately uses the frozen six-feature contract to isolate the algorithm comparison. It reports validation metrics only and leaves the temporal test partition untouched. Run the manual **Linear Ensemble Experiment** workflow from the Actions tab. Experiment artefacts are stored separately from the baseline under `lendingclub/experiments/linear-ensemble/`.
+
+This experiment does not approve additional features. Applicant income, occupation, purpose, home ownership, credit-bureau fields, and installment must pass the existing point-in-time lineage review before they can be added. An expected contractual installment available before a decision is distinct from actual post-origination payment behaviour.
+
 ## GitHub Actions
 
 - `Credit Risk CI` runs linting and unit tests on pushes and pull requests.
+- `Linear Ensemble Experiment` manually trains and validates the separate Perceptron + Logistic Regression stack; it does not score the held-out test partition.
 - Manually dispatch `Credit Risk CI` to download accepted data, train the temporal baseline, and upload model artefacts.
 - `Download LendingClub and Upload to Hugging Face` downloads the two source files from Kaggle and uploads them to the private Hugging Face bucket.
 
