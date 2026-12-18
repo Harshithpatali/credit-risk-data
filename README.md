@@ -137,3 +137,12 @@ Rejected applications have no observed repayment outcome in this dataset. Their 
 ## Reproducibility
 
 The ingestion workflow records source checksums and a manifest. Model outputs include a serialized pipeline, feature schema, and evaluation metrics. The model should be treated as an experimental baseline until the feature availability, temporal stability, calibration, fairness, and decision-cost analyses are completed.
+
+
+## CredWise XGBoost replication
+
+A separate CredWise-style XGBoost experiment is implemented in [docs/credwise_replication.md](docs/credwise_replication.md). It uses the 2007–2016 / 2017 / 2018 temporal split, positive-class weighting, validation early stopping, sigmoid calibration on validation predictions, and the paper's fixed 0.23 classification threshold. It reports raw and calibrated test metrics separately.
+
+**Feature-manifest caveat:** the accessible paper text does not enumerate all 15 Feature Set A columns. The implementation therefore uses a documented reconstructed 18-feature list and is not an exact feature-level replication yet. It also reproduces an historical loan-origination risk model, not a verified pre-underwriting applicant-only model. The 2018 test results are not used for fitting or calibration.
+
+Run manually using the **CredWise XGBoost Replication** workflow. Artefacts are stored separately at `lendingclub/experiments/credwise-replication/` in the private Hugging Face bucket.
