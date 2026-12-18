@@ -58,7 +58,7 @@ def prepare_features(frame, features=FEATURES_B):
         raise ValueError("CredWise input is missing required columns: " + ", ".join(missing))
     data = frame.loc[:, list(features)].copy()
     for col in data.select_dtypes(include=["object", "string", "category"]).columns:
-        data[col] = data[col].astype("string").replace({"": pd.NA, "nan": pd.NA})
+        values = data[col].astype(object)\n        data[col] = values.where(pd.notna(values), np.nan)\n        data[col] = data[col].replace({"": np.nan, "nan": np.nan})
     for col in data.columns:
         if col not in data.select_dtypes(include=["object", "string", "category"]).columns:
             data[col] = pd.to_numeric(data[col], errors="coerce")
