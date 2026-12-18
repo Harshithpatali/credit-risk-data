@@ -77,7 +77,9 @@ The accepted dataset's `issue_d` is used only for chronological splitting, not a
 
 The available LendingClub data dictionary is a field-description reference, not proof that every field was known at the exact underwriting decision point. Treat this model as an experimental application-time proxy until field lineage and timestamp availability are verified.
 
-A preliminary register covering all 151 accepted-loan columns is maintained in [`docs/feature_audit_register.csv`](docs/feature_audit_register.csv). It separates identifiers, target/split-only fields, likely post-origination fields, and candidate fields requiring timing or lineage verification. Its statuses are provisional: `CONDITIONAL` does not mean approved for modelling, and no field is marked application-time verified from the dataset dictionary alone. Update the register only when source documentation or timestamp-level evidence supports the decision.
+A preliminary register covering all 151 accepted-loan columns is maintained in [`docs/feature_audit_register.csv`](docs/feature_audit_register.csv). The uploaded schema profile observed all 151 accepted columns and all 9 rejected columns in a 50,000-row sample; sample missingness is recorded in the profile artifact, not treated as full-dataset prevalence. The register distinguishes schema presence from decision-time approval: every candidate remains unverified until source lineage and timestamp evidence support it. `CONDITIONAL` does not mean approved for modelling.
+
+Feature selection fails closed: `build_features` raises a `ValueError` if any configured feature is absent, rather than silently training or scoring with a reduced set. Extra source columns remain ignored. Tests cover both accepted and rejected input schemas.
 
 ## Temporal evaluation
 
