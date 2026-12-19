@@ -56,7 +56,7 @@ jobs:
           ---
           pretty_name: MIT-BIH Arrhythmia Database
           license: other
-          license_name: Open Data Commons Attribution License (ODC-By) v1.0
+          license_name: odc-by-1.0
           license_link: https://physionet.org/content/mitdb/view-license/1.0.0/
           task_categories:
             - time-series-forecasting
