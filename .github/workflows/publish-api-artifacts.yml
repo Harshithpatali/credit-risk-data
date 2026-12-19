@@ -1,12 +1,13 @@
 name: Publish RetailGrowth API artefacts
 
 on:
-  workflow_dispatch:
   workflow_run:
     workflows: ["RetailGrowth analytics pipeline"]
     types: [completed]
+  workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -14,7 +15,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Download latest successful pipeline artefact
+      - name: Download output from completed pipeline
         if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@v4
         with:
@@ -24,14 +25,14 @@ jobs:
       - name: Checkout repository
         if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@v4
-      - name: Download latest pipeline artefact manually
+      - name: Download latest successful pipeline artefact
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           run_id=$(gh run list --workflow pipeline.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           test -n "$run_id"
-          gh run download "$run_id" --name "retailgrowth-run-$(gh run view "$run_id" --json number --jq '.number')" --dir outputs
+          gh run download "$run_id" --dir outputs
       - name: Build manifest and upload artefacts to Hugging Face bucket
         env:
           HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
@@ -49,7 +50,7 @@ jobs:
           from botocore.config import Config
 
           root = Path("outputs")
-          files = [p for p in root.rglob("*") if p.is_file()]
+          files = [path for path in root.rglob("*") if path.is_file()]
           if not files:
               raise SystemExit("No pipeline artefacts were downloaded.")
 
@@ -70,19 +71,36 @@ jobs:
               payload = path.read_bytes()
               digest = hashlib.sha256(payload).hexdigest()
               client.upload_file(str(path), bucket, key)
-              name = relative
+              # Keys are stable semantic artefact IDs used by the API loader.
+              aliases = {
+                  "data/interim/quality_audit.json": "quality",
+                  "reports/eda/eda_summary.json": "eda",
+                  "reports/eda/monthly_trends.csv": "monthly_trends",
+                  "reports/eda/top_countries.csv": "top_countries",
+                  "reports/eda/top_products.csv": "top_products",
+                  "reports/segment_profiles.csv": "segment_profiles",
+                  "reports/product_affinity.csv": "product_affinity",
+                  "models/evaluation.json": "evaluation",
+              }
+              name = aliases.get(relative, relative)
               artifacts[name] = {
                   "path": relative,
                   "key": key,
                   "size": len(payload),
                   "sha256": digest,
               }
-          manifest = json.dumps({"artifacts": artifacts}, indent=2).encode()
+          expected = {
+              "quality", "eda", "monthly_trends", "top_countries",
+              "top_products", "segment_profiles", "product_affinity", "evaluation"
+          }
+          missing = expected.difference(artifacts)
+          if missing:
+              raise SystemExit(f"Missing API artefacts in workflow bundle: {sorted(missing)}")
           client.put_object(
               Bucket=bucket,
               Key=f"{prefix}/manifest.json",
-              Body=manifest,
+              Body=json.dumps({"artifacts": artifacts}, indent=2).encode(),
               ContentType="application/json",
           )
-          print(f"Published {len(artifacts)} artefacts and manifest.")
+          print(f"Published and checksummed {len(artifacts)} artefacts.")
           PY
