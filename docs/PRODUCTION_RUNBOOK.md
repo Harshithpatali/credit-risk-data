@@ -25,3 +25,26 @@
 - Model evaluation uses chronological cutoffs. Reassess stability over additional cutoffs before operational decisions.
 - Transaction history is observational. Do not claim campaign incrementality or causal lift.
 - This is a portfolio research pipeline, not a production revenue decision service. Add access controls, monitoring, drift checks, approval and rollback before business deployment.
+
+
+## API and dashboard
+
+The application is split into a read-only FastAPI backend and a Streamlit frontend.
+
+### Run locally
+
+```bash
+pip install -r requirements.txt
+pip install -e .
+# Generate the analytics outputs first (requires the HF S3 environment variables):
+python -m retailgrowth.pipeline
+# Terminal 1: backend
+uvicorn retailgrowth.api:app --host 0.0.0.0 --port 8000
+# Terminal 2: frontend
+RETAILGROWTH_API_URL=http://localhost:8000 streamlit run app/streamlit_app.py
+```
+
+Backend health: `GET /health`; readiness: `GET /ready`; interactive API docs: `/docs`.
+The dashboard reads analytics through `/api/v1/*`. Configure `RETAILGROWTH_API_URL` on the Streamlit deployment and `RETAILGROWTH_DATA_ROOT` on the API deployment if outputs are stored outside the repository root.
+
+The API is read-only. It does not expose training or data mutation endpoints. Keep Hugging Face credentials on the backend only; never add them to Streamlit secrets or browser-visible settings. Set `CORS_ORIGINS` to the deployed frontend origin when deploying.

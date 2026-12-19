@@ -72,3 +72,8 @@ GitHub Actions runs tests and the complete analytics pipeline on relevant pushes
 ## Source
 
 Chen, D. (2012). *Online Retail II*. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D. CC BY 4.0.
+
+
+## Application architecture
+
+RetailGrowth Intelligence includes a read-only FastAPI backend (`src/retailgrowth/api.py`) and a Streamlit dashboard (`app/streamlit_app.py`). See [the production runbook](docs/PRODUCTION_RUNBOOK.md) for local startup and deployment configuration. The API exposes health/readiness checks, overview, trends, customer search, retention, CLV diagnostics, model evaluation and monitoring. It serves generated outputs and does not retrain models on API requests.
