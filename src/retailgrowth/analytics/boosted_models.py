@@ -70,9 +70,14 @@ def run_boosted_benchmarks(snapshot: pd.DataFrame, out: Path) -> dict:
         except Exception as e:
             fold["shap"]={"status":"unavailable","reason":f"{type(e).__name__}: {e}"}
         folds.append(fold)
+    from retailgrowth.analytics.advanced import _metric_uncertainty
+    valid_folds = [fold for fold in folds if fold.get("models")]
     result={"folds":folds,"feature_exclusions":sorted(EXCLUDED),
+      "uncertainty_across_origins":_metric_uncertainty(valid_folds),
+      "uncertainty_method":"95% Student-t interval for mean metrics across temporal origins; origins are the sampling units.",
       "validation":"Same matured-label rolling cutoffs as the logistic/HistGradientBoosting backtest.",
       "limitations":["SHAP is a predictive attribution, not a causal explanation.",
+       "Temporal origins are dependent; intervals are descriptive and should not be interpreted as independent-sample guarantees.",
        "Results depend on the available package versions and usable folds."]}
     (out/"boosted_model_benchmarks.json").write_text(json.dumps(result,indent=2,default=str))
     return result
