@@ -59,6 +59,16 @@ jobs:
           HF_S3_REGION: ${{ secrets.HF_S3_REGION }}
           HF_S3_ANALYTICS_PREFIX: retailgrowth/analytics/latest
         run: python -c "from pathlib import Path; from retailgrowth.data.storage import upload_analytics; print(upload_analytics(Path('.')))"
+      - name: Verify Hugging Face hydration and FastAPI endpoints
+        env:
+          HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
+          HF_S3_SECRET_ACCESS_KEY: ${{ secrets.HF_S3_SECRET_ACCESS_KEY }}
+          HF_S3_BUCKET: ${{ secrets.HF_S3_BUCKET }}
+          HF_S3_ENDPOINT_URL: ${{ secrets.HF_S3_ENDPOINT_URL }}
+          HF_S3_REGION: ${{ secrets.HF_S3_REGION }}
+          HF_S3_ANALYTICS_PREFIX: retailgrowth/analytics/latest
+          HF_S3_SYNC_ON_STARTUP: "false"
+        run: python scripts/verify_hf_api_hydration.py
       - name: Upload reproducible outputs
         uses: actions/upload-artifact@v4
         with:
