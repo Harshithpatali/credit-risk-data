@@ -27,7 +27,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y awscli
           python -m pip install --upgrade pip
-          python -m pip install --upgrade huggingface_hub
+          python -m pip install --upgrade "huggingface_hub[hf_xet]"
+          python -c 'import huggingface_hub, hf_xet; print("huggingface_hub=" + huggingface_hub.__version__); print("hf_xet=" + hf_xet.__version__)'
 
       - name: Download MIT-BIH from the official PhysioNet public archive
         run: |
@@ -126,6 +127,12 @@ jobs:
           # The target dataset repository must already exist. Its visibility and
           # settings are left unchanged by this workflow.
           api.repo_info(repo_id=repo_id, repo_type="dataset")
+          # Fail early rather than silently falling back to the legacy HTTP uploader.
+          try:
+              import hf_xet
+          except ImportError as exc:
+              raise RuntimeError("hf_xet is required for binary dataset uploads; install huggingface_hub[hf_xet].") from exc
+          print("Using hf_xet " + hf_xet.__version__ + " for Xet-backed binary storage.")
           api.upload_folder(
               folder_path=os.path.join(os.environ["RUNNER_TEMP"], "hf_upload"),
               repo_id=repo_id,
