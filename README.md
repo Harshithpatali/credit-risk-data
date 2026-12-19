@@ -61,3 +61,6 @@ Chen, D. (2012). *Online Retail II*. UCI Machine Learning Repository. https://do
 
 
 Flagship analytics implementation is being validated by the branch workflow.
+
+
+Validation fixes committed: corrected customer feature construction and explicit exclusion of raw monetary fields from predictive inputs.
