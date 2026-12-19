@@ -25,13 +25,56 @@ def api_get(path: str, params: dict | None = None):
 
 
 def show_api_error(exc: Exception) -> None:
-    st.error("The analytics API is not reachable or the requested output is unavailable.")
-    st.caption(f"API: {API_URL} · {exc}")
-    st.code(
-        "uvicorn retailgrowth.api:app --host 0.0.0.0 --port 8000",
-        language="bash",
-    )
-    st.info("Start the FastAPI service and set RETAILGROWTH_API_URL to its public URL.")
+    st.error("The analytics API could not be reached.")
+    st.caption(f"API: {API_URL} · {type(exc).__name__}: {exc}")
+    st.info("Check the FastAPI service health and retry. If this persists, inspect the Render deploy and application logs.")
+
+
+def metric_summary_frame(summary: dict) -> pd.DataFrame:
+    rows = []
+    for model, metrics in (summary or {}).items():
+        row = {"Model": model}
+        for metric, values in metrics.items():
+            row[f"{metric} mean"] = values.get("mean", values.get("mean_across_origins"))
+            row[f"{metric} SD"] = values.get("std", values.get("std_across_origins"))
+            if "origins" in values:
+                row[f"{metric} folds"] = values["origins"]
+            elif "folds" in values:
+                row[f"{metric} folds"] = values["folds"]
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def render_temporal_report(report: dict, heading: str) -> None:
+    if not report or report.get("status") == "not_available":
+        st.info(f"{heading} has not been published to storage yet.")
+        return
+    summary = report.get("uncertainty_across_origins") or report.get("summary_across_origins") or {}
+    table = metric_summary_frame(summary)
+    if not table.empty:
+        st.dataframe(table, use_container_width=True, hide_index=True)
+    folds = report.get("folds", [])
+    fold_rows = []
+    for fold in folds:
+        model_results = fold.get("models") or fold.get("metrics") or {}
+        for model, metrics in model_results.items():
+            if not isinstance(metrics, dict) or "average_precision" not in metrics:
+                continue
+            fold_rows.append({
+                "Test cutoff": fold.get("test_cutoff", fold.get("cutoff")),
+                "Model": model,
+                "Train rows": fold.get("train_rows"),
+                "Test rows": fold.get("test_rows"),
+                "Prevalence": metrics.get("prevalence", fold.get("test_prevalence")),
+                "Average precision": metrics.get("average_precision"),
+                "ROC-AUC": metrics.get("roc_auc"),
+                "Brier score": metrics.get("brier_score"),
+            })
+    if fold_rows:
+        st.markdown("**Fold-by-fold results**")
+        st.dataframe(pd.DataFrame(fold_rows), use_container_width=True, hide_index=True)
+    with st.expander(f"Technical details · {heading}"):
+        st.json(report)
 
 
 st.title("RetailGrowth Intelligence")
@@ -167,18 +210,88 @@ elif page == "Models & monitoring":
     try:
         models = api_get("/api/v1/models")
         st.markdown("#### Rolling temporal evaluation")
-        st.json(models.get("rolling_backtest", {}))
+        render_temporal_report(models.get("rolling_backtest", {}), "Rolling temporal evaluation")
         st.markdown("#### Boosted model benchmarks")
-        st.json(models.get("boosted_models", {}))
+        render_temporal_report(models.get("boosted_models", {}), "Boosted model benchmarks")
+
+        validation = models.get("model_validation", {})
+        st.markdown("#### Decision-focused model validation")
+        if validation and validation.get("status") != "not_available":
+            summary = metric_summary_frame(validation.get("summary_across_origins", {}))
+            if not summary.empty:
+                st.dataframe(summary, use_container_width=True, hide_index=True)
+            selection = validation.get("model_selection", {})
+            if selection:
+                st.info(
+                    f"Review status: {selection.get('status', 'not assessed')} · "
+                    f"Candidate: {selection.get('selected_candidate') or 'None'}"
+                )
+            paired = validation.get("paired_average_precision_differences", {})
+            if paired:
+                paired_rows = []
+                for candidate, comparisons in paired.items():
+                    for comparator, values in comparisons.items():
+                        paired_rows.append({
+                            "Candidate": candidate, "Comparator / metric": comparator,
+                            "Mean difference": values.get("mean_difference"),
+                            "SD": values.get("std_difference"),
+                            "Origins": values.get("origins"),
+                        })
+                st.dataframe(pd.DataFrame(paired_rows), use_container_width=True, hide_index=True)
+            capacity_rows = []
+            for fold in validation.get("folds", []):
+                for model, metrics in fold.get("metrics", {}).items():
+                    for capacity, values in metrics.get("intervention_capacity", {}).items():
+                        capacity_rows.append({
+                            "Cutoff": fold.get("cutoff"), "Model": model, "Capacity": capacity,
+                            "Precision": values.get("precision"), "Recall": values.get("recall"),
+                            "Lift": values.get("lift_over_prevalence"),
+                        })
+            if capacity_rows:
+                st.markdown("**Intervention capacity sensitivity**")
+                st.dataframe(pd.DataFrame(capacity_rows), use_container_width=True, hide_index=True)
+            with st.expander("Full model-validation diagnostics"):
+                st.json(validation)
+        else:
+            st.info("The enhanced validation report will appear after the latest analytics pipeline finishes and syncs its outputs.")
     except Exception as exc:
         st.warning(f"Model reports unavailable: {exc}")
+
     try:
         monitor = api_get("/api/v1/monitoring")
         st.markdown("#### Data and feature monitoring")
+        quality_monitor = monitor.get("data_quality", {})
+        if quality_monitor:
+            cols = st.columns(4)
+            cols[0].metric("Clean rows", f"{quality_monitor.get('rows', 0):,}")
+            cols[1].metric("Missing customer ID", f"{quality_monitor.get('missing_customer_id_rate', 0):.1%}")
+            cols[2].metric("Duplicate rate", f"{quality_monitor.get('duplicate_rate', 0):.2%}")
+            cols[3].metric("Non-positive quantity", f"{quality_monitor.get('nonpositive_quantity_rate', 0):.2%}")
         drift = monitor.get("feature_drift", {})
         if drift:
-            st.dataframe(pd.DataFrame(drift).T, use_container_width=True)
-        st.json(monitor.get("recency_drift_guidance", {}))
+            drift_rows = []
+            for feature, values in drift.items():
+                drift_rows.append({
+                    "Feature": feature, "PSI": values.get("psi"),
+                    "Alert": values.get("screening_band", "not specified"),
+                    "Reference median (days)": values.get("reference_median_days"),
+                    "Current median (days)": values.get("current_median_days"),
+                    "Interpretation": values.get("interpretation", ""),
+                })
+            drift_df = pd.DataFrame(drift_rows)
+            st.dataframe(drift_df, use_container_width=True, hide_index=True)
+            if "psi" in drift_df:
+                st.plotly_chart(
+                    px.bar(drift_df, x="Feature", y="PSI", title="Feature population stability index (PSI)"),
+                    use_container_width=True,
+                )
+        guidance = monitor.get("recency_drift_guidance", {})
+        if guidance:
+            st.markdown("**How to interpret drift**")
+            st.caption("PSI is a screening alert, not proof of churn or model-performance decay.")
+            st.write(guidance.get("business_implications", []))
+        with st.expander("Raw monitoring diagnostics"):
+            st.json(monitor)
     except Exception as exc:
         st.warning(f"Monitoring report unavailable: {exc}")
     st.warning("Temporal validation is observational. Model performance does not establish causal campaign impact.")
