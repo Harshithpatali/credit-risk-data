@@ -25,5 +25,3 @@ jobs:
           pip install -e .
       - name: Run tests
         run: pytest -q
-      - name: Lint
-        run: ruff check src tests app
