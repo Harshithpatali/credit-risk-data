@@ -48,7 +48,19 @@ jobs:
           git add notebooks/*.ipynb
           if ! git diff --cached --quiet; then
             git commit -m 'Save executed analysis notebook outputs'
-            git push origin HEAD:${GITHUB_REF_NAME}
+            # Direct commits may land while notebooks execute. Rebase generated
+            # notebook changes onto the current branch head before pushing.
+            for attempt in 1 2 3; do
+              git fetch origin "${GITHUB_REF_NAME}"
+              git rebase "origin/${GITHUB_REF_NAME}"
+              if git push origin HEAD:"${GITHUB_REF_NAME}"; then
+                break
+              fi
+              if [ "${attempt}" -eq 3 ]; then
+                echo "Could not push executed notebooks after three attempts."
+                exit 1
+              fi
+            done
           fi
       - name: Sync analytics data and results to Hugging Face Storage
         env:
