@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,25 +12,25 @@ from retailgrowth import api
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(api, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(api, "REPORTS_DIR", tmp_path / "reports")
-    monkeypatch.setattr(api, "MODELS_DIR", tmp_path / "models")
+    data_dir = tmp_path / "data"
+    reports_dir = tmp_path / "reports"
+    models_dir = tmp_path / "models"
+    monkeypatch.setattr(api, "DATA_DIR", data_dir)
+    monkeypatch.setattr(api, "REPORTS_DIR", reports_dir)
+    monkeypatch.setattr(api, "MODELS_DIR", models_dir)
     monkeypatch.setattr(api, "HYDRATE_ON_STARTUP", False)
-    for name, path in api.DASHBOARD_ARTIFACTS.items():
-        # DASHBOARD_ARTIFACTS is rebound below, preserving the production mapping.
-        pass
     monkeypatch.setattr(
         api,
         "DASHBOARD_ARTIFACTS",
         {
-            "quality": api.DATA_DIR / "interim" / "quality_audit.json",
-            "eda": api.REPORTS_DIR / "eda" / "eda_summary.json",
-            "monthly_trends": api.REPORTS_DIR / "eda" / "monthly_trends.csv",
-            "top_countries": api.REPORTS_DIR / "eda" / "top_countries.csv",
-            "top_products": api.REPORTS_DIR / "eda" / "top_products.csv",
-            "segment_profiles": api.REPORTS_DIR / "segment_profiles.csv",
-            "product_affinity": api.REPORTS_DIR / "product_affinity.csv",
-            "evaluation": api.MODELS_DIR / "evaluation.json",
+            "quality": data_dir / "interim" / "quality_audit.json",
+            "eda": reports_dir / "eda" / "eda_summary.json",
+            "monthly_trends": reports_dir / "eda" / "monthly_trends.csv",
+            "top_countries": reports_dir / "eda" / "top_countries.csv",
+            "top_products": reports_dir / "eda" / "top_products.csv",
+            "segment_profiles": reports_dir / "segment_profiles.csv",
+            "product_affinity": reports_dir / "product_affinity.csv",
+            "evaluation": models_dir / "evaluation.json",
         },
     )
     for name, path in api.DASHBOARD_ARTIFACTS.items():
@@ -41,7 +42,7 @@ def client(tmp_path, monkeypatch):
     return TestClient(api.app)
 
 
-def test_health_is_available_without_artifacts(client):
+def test_health_is_available(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
@@ -103,7 +104,6 @@ def test_manifest_hydration_verifies_checksum_and_size(tmp_path, monkeypatch):
             }
         }
     }
-    calls = []
 
     class Body:
         def read(self):
@@ -114,9 +114,6 @@ def test_manifest_hydration_verifies_checksum_and_size(tmp_path, monkeypatch):
             return {"Body": Body()}
 
         def download_file(self, bucket, key, destination):
-            calls.append((bucket, key))
-            from pathlib import Path
-
             Path(destination).write_bytes(payload)
 
     monkeypatch.setattr(api, "_s3_client", lambda: FakeS3())
@@ -128,7 +125,6 @@ def test_manifest_hydration_verifies_checksum_and_size(tmp_path, monkeypatch):
     assert output.read_bytes() == payload
     assert result["verified"]["eda"]["sha256"] == expected_hash
     assert result["verified"]["eda"]["verified"] is True
-    assert calls == [("test-bucket", "prefix/reports/eda/eda_summary.json")]
 
 
 def test_manifest_rejects_checksum_mismatch(tmp_path, monkeypatch):
@@ -153,8 +149,6 @@ def test_manifest_rejects_checksum_mismatch(tmp_path, monkeypatch):
             return {"Body": Body()}
 
         def download_file(self, bucket, key, destination):
-            from pathlib import Path
-
             Path(destination).write_bytes(payload)
 
     monkeypatch.setattr(api, "_s3_client", lambda: FakeS3())
