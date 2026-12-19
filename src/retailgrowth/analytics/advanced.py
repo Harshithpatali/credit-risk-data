@@ -238,7 +238,7 @@ def monitoring(transactions: pd.DataFrame, snapshot: pd.DataFrame, output_dir: P
         "duplicate_rate": float(transactions.duplicated().mean()),
         "nonpositive_quantity_rate": float((transactions.Quantity <= 0).mean()),
         "nonpositive_price_rate": float((transactions.Price <= 0).mean())},
-        "feature_drift": {}, "performance_tracking": "append rolling_backtest.json and compare metrics by cutoff"}
+        "feature_drift": {}, "performance_tracking": "Compare metrics and uncertainty intervals across temporal origins."}
     cutoffs = sorted(pd.to_datetime(snapshot.cutoff_date).unique())
     if len(cutoffs) >= 2:
         a = snapshot.loc[pd.to_datetime(snapshot.cutoff_date)==cutoffs[0]]
@@ -252,6 +252,28 @@ def monitoring(transactions: pd.DataFrame, snapshot: pd.DataFrame, output_dir: P
                     p = np.histogram(x, bins=bins)[0] / len(x)
                     q = np.histogram(y, bins=bins)[0] / len(y)
                     p, q = np.clip(p, 1e-4, None), np.clip(q, 1e-4, None)
-                    report["feature_drift"][col] = float(np.sum((q-p)*np.log(q/p)))
+                    psi = float(np.sum((q-p)*np.log(q/p)))
+                    report["feature_drift"][col] = {
+                        "psi": psi,
+                        "screening_band": "high" if psi >= .25 else "moderate" if psi >= .10 else "low"}
+                    if col == "recency_days":
+                        report["feature_drift"][col].update({
+                            "reference_median_days": float(x.median()),
+                            "current_median_days": float(y.median()),
+                            "reference_p90_days": float(x.quantile(.90)),
+                            "current_p90_days": float(y.quantile(.90)),
+                            "reference_mean_days": float(x.mean()),
+                            "current_mean_days": float(y.mean()),
+                            "interpretation": ("High shift: customers' time since last purchase has changed materially. "
+                                "Investigate seasonality, customer mix, country/segment composition and acquisition/retention changes."
+                                if psi >= .25 else "No high recency shift under the chosen PSI screening thresholds.")})
+    report["recency_drift_guidance"] = {
+        "thresholds": {"low": "PSI < 0.10", "moderate": "0.10 <= PSI < 0.25", "high": "PSI >= 0.25"},
+        "business_implications": [
+            "Higher recency means customers have gone longer since their last observed purchase and may indicate weaker near-term engagement.",
+            "Potential drivers include seasonality, changes in customer mix, campaign cadence, product availability or service changes.",
+            "PSI is a feature-distribution alert, not proof of churn or model-performance decay.",
+            "Validate against repeat-purchase average precision and Brier score by origin; inspect country and segment slices before acting."
+        ]}
     _json(output_dir / "monitoring_report.json", report)
     return report
