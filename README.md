@@ -43,8 +43,8 @@ python -m retailgrowth.pipeline
 streamlit run app/streamlit_app.py
 ```
 
-Configure the Hugging Face S3-compatible bucket credentials using environment variables. Never commit secret values:
-`HF_S3_ACCESS_KEY_ID`, `HF_S3_SECRET_ACCESS_KEY`, `HF_S3_ENDPOINT_URL`, `HF_S3_BUCKET`, `HF_S3_REGION`, `HF_S3_PREFIX`.
+Configure the Hugging Face S3-compatible bucket credentials using environment variables. The FastAPI service reads these credentials directly and does not require an HF access token. Never commit secret values:
+`HF_S3_ACCESS_KEY_ID`, `HF_S3_SECRET_ACCESS_KEY`, `HF_S3_ENDPOINT_URL`, `HF_S3_BUCKET`, `HF_S3_REGION`, `HF_S3_ANALYTICS_PREFIX`.
 
 ## Outputs
 
