@@ -163,9 +163,12 @@ def build_model_validation_report(snapshot: pd.DataFrame, output_dir: Path) -> d
             for baseline in ("prevalence_baseline", "recency_baseline"):
                 if name == baseline or baseline not in fold_metrics:
                     continue
-                paired.setdefault(name, {}).setdefault(baseline, [])
-                paired[name][baseline].append(
-                    metric["average_precision"] - fold_metrics[baseline]["average_precision"])
+                for metric_name in ("average_precision", "roc_auc", "brier_score"):
+                    if metric[metric_name] is None or fold_metrics[baseline][metric_name] is None:
+                        continue
+                    key = f"{baseline}:{metric_name}"
+                    paired.setdefault(name, {}).setdefault(key, [])
+                    paired[name][key].append(metric[metric_name] - fold_metrics[baseline][metric_name])
         # Segment and country summaries use each model's predictions on this same fold.
         segment = _segment_key(test)
         frequency = pd.cut(test["frequency_invoices"], [-np.inf, 1, 3, 10, np.inf],
@@ -203,10 +206,10 @@ def build_model_validation_report(snapshot: pd.DataFrame, output_dir: Path) -> d
                     "std": float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0,
                     "folds": len(vals)}
     paired_summary = {}
-    for model, baselines in paired.items():
+    for model, comparisons in paired.items():
         paired_summary[model] = {}
-        for baseline, vals in baselines.items():
-            paired_summary[model][baseline] = _interval(vals)
+        for comparison, vals in comparisons.items():
+            paired_summary[model][comparison] = _interval(vals)
 
     # Selection is intentionally conservative and deterministic. No model is promoted
     # unless it beats both baselines in mean AP and does not materially worsen Brier/ECE.
@@ -258,15 +261,15 @@ def build_model_validation_report(snapshot: pd.DataFrame, output_dir: Path) -> d
             item = metrics.get(key)
             return "n/a" if not item else f'{item["mean"]:.4f} ± {item["std"]:.4f}'
         lines.append(f"| {name} | {fmt('average_precision')} | {fmt('roc_auc')} | {fmt('brier_score')} | {fmt('ece_10_equal_width_bins')} |")
-    lines += ["", "## Paired average-precision differences", "",
-              "Positive values favour the candidate over the named baseline.", "",
-              "| Candidate | Baseline | Mean difference | SD | Descriptive 95% t interval |",
+    lines += ["", "## Paired fold-level differences", "",
+              "Positive AP/ROC-AUC differences favour the candidate; negative Brier differences favour the candidate.", "",
+              "| Candidate | Baseline / metric | Mean difference | SD | Descriptive 95% t interval |",
               "|---|---|---:|---:|---:|"]
-    for model, baselines in paired_summary.items():
-        for baseline, item in baselines.items():
+    for model, comparisons in paired_summary.items():
+        for comparison, item in comparisons.items():
             interval = item["descriptive_95pct_t_interval"]
             bounds = "n/a" if interval is None else f"[{interval[0]:.4f}, {interval[1]:.4f}]"
-            lines.append(f'| {model} | {baseline} | {item["mean_difference"]:.4f} | {item["std_difference"]:.4f} | {bounds} |')
+            lines.append(f'| {model} | {comparison} | {item["mean_difference"]:.4f} | {item["std_difference"]:.4f} | {bounds} |')
     lines += ["", "## Model selection", "",
               f'- Status: **{selection["status"]}**',
               f'- Selected candidate: **{selection["selected_candidate"] or "None"}**',
