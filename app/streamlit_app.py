@@ -1,4 +1,4 @@
-"""Streamlit client for the RetailGrowth Intelligence Django service."""
+"""Streamlit client for the RetailGrowth Intelligence FastAPI service."""
 from __future__ import annotations
 
 import os
@@ -28,7 +28,7 @@ def show_api_error(exc: Exception) -> None:
     st.error("The analytics API is not reachable or the requested output is unavailable.")
     st.caption(f"API: {API_URL} · {exc}")
     st.code(
-        "gunicorn retailgrowth_django.wsgi:application --bind 0.0.0.0:8000",
+        "uvicorn retailgrowth.api:app --host 0.0.0.0 --port 8000",
         language="bash",
     )
     st.info("Start the Django service and set RETAILGROWTH_API_URL to its public URL.")
