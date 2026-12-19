@@ -25,7 +25,8 @@ def _metric_uncertainty(folds: list[dict], section: str = "models") -> dict:
     """Summarise metrics across temporal origins with a t interval for the mean."""
     from scipy.stats import t as student_t
     metric_names = ("average_precision", "roc_auc", "brier_score")
-    names = sorted({name for fold in folds for name in fold.get(section, {})})
+    names = sorted({name for fold in folds for name, value in fold.get(section, {}).items()
+                    if isinstance(value, dict)})
     summary = {}
     for name in names:
         summary[name] = {}
