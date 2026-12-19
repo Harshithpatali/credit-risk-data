@@ -8,8 +8,9 @@ from sklearn.impute import SimpleImputer
 from sklearn.metrics import average_precision_score, roc_auc_score, brier_score_loss
 from sklearn.pipeline import make_pipeline
 from sklearn.ensemble import HistGradientBoostingClassifier
+from retailgrowth.features.customer import MODEL_FEATURE_EXCLUSIONS
 
-EXCLUDED={"repeat_purchase_90d","future_revenue","future_invoices","cutoff_date","horizon_end","Customer ID"}
+EXCLUDED = MODEL_FEATURE_EXCLUSIONS
 
 def run_boosted_benchmarks(snapshot: pd.DataFrame, out: Path) -> dict:
     out.mkdir(parents=True,exist_ok=True)
