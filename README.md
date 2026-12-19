@@ -13,6 +13,7 @@ A reproducible Data Science platform built on UCI Online Retail II. The pipeline
 - **Uncertainty estimates:** mean, standard deviation and 95% Student-t intervals for average precision, ROC-AUC and Brier score across temporal origins. These are descriptive because origins may be dependent.
 - **Repeat purchase:** logistic regression and HistGradientBoosting benchmarks, with average precision, ROC-AUC and Brier score.
 - **Boosted models:** LightGBM and XGBoost evaluated on the same matured temporal folds; SHAP feature attributions are exported when the packages and fit permit.
+- **Decision-focused validation:** paired fold differences for all candidate models and baselines, descriptive uncertainty intervals, calibration curves/ECE, prevalence and recency baselines, intervention precision/recall/lift at 5/10/20% capacity, and country/recency/frequency segment diagnostics. A conservative model-selection gate produces review eligibility, never automatic deployment approval.
 - **CLV diagnostics:** BG/NBD purchase-frequency model with explicit calibration/holdout windows and holdout purchase-day MAE/RMSE. Gamma-Gamma monetary fitting is withheld when multiple countries are pooled; BG/NBD purchase counts are not profit or lifetime value.
 - **Churn and survival:** 90-day inactivity event definition, right-censored Kaplan-Meier curve and latest-snapshot no-purchase summary.
 - **Cohorts:** monthly customer retention matrix and retention-by-cohort-age baseline profile.
@@ -51,7 +52,7 @@ Configure the Hugging Face S3-compatible bucket credentials using environment va
 - `data/interim/quality_audit.json`, `clean_transactions.parquet`
 - `data/processed/customer_features.parquet`, `customer_segments.parquet`
 - `models/evaluation.json`
-- `reports/rolling_backtest.json`, `boosted_model_benchmarks.json`
+- `reports/rolling_backtest.json`, `boosted_model_benchmarks.json`, `model_validation.json`, `model_comparison.md`
 - `reports/clv_diagnostics.json`, `clv_holdout_predictions.csv`, `survival_diagnostics.json`, `customer_survival_curve.csv`
 - `reports/cohort_retention.csv`, `cohort_retention_long.csv`, `monitoring_report.json`
 - `reports/segment_profiles.csv`, `product_affinity.csv`, country-level EDA outputs
