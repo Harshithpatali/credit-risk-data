@@ -2,7 +2,7 @@ services:
   - type: web
     name: retailgrowth-api
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt && pip install -e .
     startCommand: uvicorn retailgrowth.api:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
@@ -25,3 +25,9 @@ services:
         value: retailgrowth/uci-online-retail-ii
       - key: HF_S3_MANIFEST_KEY
         sync: false
+      - key: DATA_DIR
+        value: /tmp/retailgrowth/data
+      - key: REPORTS_DIR
+        value: /tmp/retailgrowth/reports
+      - key: MODELS_DIR
+        value: /tmp/retailgrowth/models
