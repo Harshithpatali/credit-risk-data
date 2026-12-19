@@ -86,7 +86,9 @@ def clv_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
             "customers_holdout": int(hold["Customer ID"].nunique()),
             "bg_nbd_parameters": {k: float(v) for k, v in bg.params_.items()},
             "frequency_monetary_correlation": corr})
-        if cal["Country"].nunique() > 1:\n            result["gamma_gamma_status"] = "not_fitted_currency_safety_multiple_countries; fit separately by country before monetary CLV"\n        elif corr is None or corr >= 0:
+        if cal["Country"].nunique() > 1:
+            result["gamma_gamma_status"] = "not_fitted_currency_safety_multiple_countries; fit separately by country before monetary CLV"
+        elif corr is None or corr >= 0:
             result["gamma_gamma_status"] = "not_fitted_assumption_failed_positive_or_undefined_correlation"
         elif len(positive) > 30:
             gg = GammaGammaFitter(penalizer_coef=0.01)
