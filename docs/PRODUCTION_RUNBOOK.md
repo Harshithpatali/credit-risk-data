@@ -48,3 +48,27 @@ Backend health: `GET /health`; readiness: `GET /ready`; interactive API docs: `/
 The dashboard reads analytics through `/api/v1/*`. Configure `RETAILGROWTH_API_URL` on the Streamlit deployment and `RETAILGROWTH_DATA_ROOT` on the API deployment if outputs are stored outside the repository root.
 
 The API is read-only. It does not expose training or data mutation endpoints. Keep Hugging Face credentials on the backend only; never add them to Streamlit secrets or browser-visible settings. Set `CORS_ORIGINS` to the deployed frontend origin when deploying.
+
+
+## Persistent Hugging Face analytics storage
+
+The source workbook remains under `retailgrowth/uci-online-retail-ii/`. Every successful analytics workflow now also uploads the generated EDA tables, cleaned/interim quality audit, customer features and segments, model evaluation, CLV/survival/cohort/monitoring reports and model files to:
+
+`hf://buckets/Harshith003/credit-risk-storage/retailgrowth/analytics/latest/`
+
+The upload step verifies each object's byte size and writes a SHA-256 manifest. The API downloads and checksum-verifies this manifest on startup because Render's local filesystem is ephemeral. It never uploads raw source rows to GitHub.
+
+### Render backend environment variables
+
+Set these on the FastAPI Render service (use the same existing Hugging Face S3 credentials as GitHub Actions):
+
+- `HF_S3_ENDPOINT_URL`
+- `HF_S3_ACCESS_KEY_ID`
+- `HF_S3_SECRET_ACCESS_KEY`
+- `HF_S3_BUCKET=credit-risk-storage`
+- `HF_S3_REGION=us-east-1`
+- `HF_S3_ANALYTICS_PREFIX=retailgrowth/analytics/latest`
+- `HF_S3_SYNC_ON_STARTUP=true`
+- `CORS_ORIGINS=https://YOUR-STREAMLIT-APP.streamlit.app`
+
+Do not put these credentials in Streamlit Cloud. The frontend only needs `RETAILGROWTH_API_URL`, set to the public FastAPI service URL. The API's `/ready` endpoint reports whether the required EDA and customer outputs have been hydrated.

@@ -10,6 +10,8 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from retailgrowth.data.storage import download_analytics
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = Path(os.getenv("RETAILGROWTH_DATA_ROOT", PROJECT_ROOT))
 app = FastAPI(
@@ -66,6 +68,23 @@ def _records(frame: pd.DataFrame) -> list[dict[str, Any]]:
     return safe.to_dict(orient="records")
 
 
+@app.on_event("startup")
+def load_persisted_analytics() -> None:
+    """Hydrate Render's ephemeral filesystem from the persistent Hugging Face bucket."""
+    enabled = os.getenv("HF_S3_SYNC_ON_STARTUP", "true").lower() in {"1", "true", "yes"}
+    credentials_present = all(os.getenv(key) for key in (
+        "HF_S3_ENDPOINT_URL", "HF_S3_ACCESS_KEY_ID",
+        "HF_S3_SECRET_ACCESS_KEY", "HF_S3_BUCKET"
+    ))
+    if enabled and credentials_present:
+        try:
+            result = download_analytics(DATA_ROOT)
+            print(f"Hugging Face analytics hydration: {result}")
+        except Exception as exc:
+            # Keep health endpoints available; /ready will report missing outputs.
+            print(f"Hugging Face analytics hydration failed: {type(exc).__name__}: {exc}")
+
+
 @app.get("/")
 def root() -> dict[str, str]:
     return {"service": "RetailGrowth Intelligence API", "docs": "/docs", "health": "/health"}
@@ -78,9 +97,22 @@ def health() -> dict[str, str]:
 
 @app.get("/ready")
 def readiness() -> dict[str, Any]:
-    required = ["reports/eda/eda_summary.json", "models/evaluation.json"]
+    required = [
+        "reports/eda/eda_summary.json",
+        "reports/eda/monthly_trends_by_country.csv",
+        "reports/segment_profiles.csv",
+        "data/interim/quality_audit.json",
+        "data/processed/customer_segments.parquet",
+        "models/evaluation.json",
+    ]
     missing = [item for item in required if not _path(item).exists()]
-    return {"status": "ready" if not missing else "not_ready", "missing_outputs": missing}
+    manifest = _json("reports/hf_analytics_manifest.json")
+    return {
+        "status": "ready" if not missing else "not_ready",
+        "missing_outputs": missing,
+        "storage": "huggingface" if manifest.get("files") else "local_or_unverified",
+        "analytics_files": len(manifest.get("files", [])),
+    }
 
 
 @app.get("/api/v1/overview")
