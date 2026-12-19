@@ -29,7 +29,7 @@ The `notebooks/` directory contains five executed, end-to-end notebooks:
 4. `03_temporal_repeat_purchase_modelling.ipynb` — matured rolling-origin evaluation, uncertainty intervals and SHAP.
 5. `04_clv_survival_cohorts_and_monitoring.ipynb` — BG/NBD holdout diagnostics, survival, cohorts and PSI drift.
 
-The analytics workflow executes these notebooks after the pipeline. It saves outputs in the notebook files and commits the executed notebooks to `flagship-analytics`, so tables and plots appear below their source cells on GitHub. To execute locally after running the pipeline: `jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb --ExecutePreprocessor.cwd=notebooks`.
+The analytics workflow executes these notebooks after the pipeline. It saves outputs in the notebook files and commits the executed notebooks to `flagship-analytics`, so tables and plots appear below their source cells on GitHub. To execute locally after running the pipeline: `jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb`.
 
 ## Run locally
 

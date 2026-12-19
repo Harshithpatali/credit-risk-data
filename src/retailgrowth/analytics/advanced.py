@@ -94,81 +94,143 @@ def rolling_backtest(snapshot: pd.DataFrame, output_dir: Path) -> dict:
     _json(output_dir / "rolling_backtest.json", summary)
     return summary
 
+def _bgnbd_calibration_summary(calibration: pd.DataFrame, calibration_end: pd.Timestamp) -> pd.DataFrame:
+    """Build BG/NBD inputs with a single day-based time origin and validated bounds.
+
+    Lifetimes requires 0 <= recency <= T. Use unique customer purchase dates so
+    multiple invoice lines on one date do not inflate purchase occasions.
+    """
+    occasions = calibration.drop_duplicates(["Customer ID", "InvoiceDate"])
+    grouped = occasions.groupby("Customer ID")["InvoiceDate"]
+    summary = grouped.agg(first_purchase="min", last_purchase="max")
+    summary["frequency"] = grouped.nunique().sub(1)
+    summary["recency"] = (summary["last_purchase"] - summary["first_purchase"]).dt.total_seconds() / 86400.0
+    summary["T"] = (pd.Timestamp(calibration_end) - summary["first_purchase"]).dt.total_seconds() / 86400.0
+    summary = summary[["frequency", "recency", "T"]].apply(pd.to_numeric, errors="coerce")
+    summary = summary.replace([np.inf, -np.inf], np.nan).dropna()
+    # Guard against negative values from malformed timestamps and make the
+    # observation window at least as long as the customer's observed recency.
+    summary = summary.loc[summary["frequency"] >= 0].copy()
+    summary["recency"] = summary["recency"].clip(lower=0.0)
+    summary["T"] = np.maximum(summary["T"].clip(lower=0.0), summary["recency"])
+    # Lifetimes requires positive observation time, including first-time buyers.
+    summary["T"] = summary["T"].clip(lower=1.0)
+    return summary.astype(float)
+
+
 def clv_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
-    """Fit BG/NBD on explicit customer-level calibration summaries and score a 90-day holdout."""
+    """Fit BG/NBD on validated customer calibration summaries and score a 90-day holdout."""
     output_dir.mkdir(parents=True, exist_ok=True)
     result = {"status": "not_fitted", "method": "BG/NBD + Gamma-Gamma",
               "monetary_unit": "unverified source units; not currency-normalised"}
     try:
         from lifetimes import BetaGeoFitter, GammaGammaFitter
+
         tx = transactions.dropna(subset=["Customer ID", "Invoice", "InvoiceDate"]).copy()
-        tx["InvoiceDate"] = pd.to_datetime(tx["InvoiceDate"]).dt.normalize()
+        tx["InvoiceDate"] = pd.to_datetime(tx["InvoiceDate"], errors="coerce").dt.normalize()
+        tx = tx.dropna(subset=["InvoiceDate"])
         data_end = tx["InvoiceDate"].max()
         calibration_end = data_end - pd.Timedelta(days=90)
         holdout_end = calibration_end + pd.Timedelta(days=90)
-        cal = tx.loc[tx.InvoiceDate <= calibration_end].copy()
-        hold = tx.loc[(tx.InvoiceDate > calibration_end) & (tx.InvoiceDate <= holdout_end)].copy()
-        # Use unique purchase dates; define recency and T from the same calibration end.
-        occasions = cal.drop_duplicates(["Customer ID", "InvoiceDate"])
-        purchase_dates = occasions.groupby("Customer ID").InvoiceDate.agg(
-            first_purchase="min", last_purchase="max")
-        purchase_dates["frequency"] = occasions.groupby("Customer ID").InvoiceDate.nunique() - 1
-        purchase_dates["recency"] = (
-            purchase_dates.last_purchase - purchase_dates.first_purchase).dt.days.clip(lower=0)
-        purchase_dates["T"] = (
-            calibration_end - purchase_dates.first_purchase).dt.days
-        purchase_dates["T"] = purchase_dates[["T", "recency"]].max(axis=1).clip(lower=1)
-        summary = purchase_dates[["frequency", "recency", "T"]].astype(float)
-        summary = summary.replace([np.inf, -np.inf], np.nan).dropna()
+        cal = tx.loc[tx["InvoiceDate"] <= calibration_end].copy()
+        hold = tx.loc[(tx["InvoiceDate"] > calibration_end) &
+                      (tx["InvoiceDate"] <= holdout_end)].copy()
+
+        calibration = _bgnbd_calibration_summary(cal, calibration_end)
+        if calibration.empty:
+            raise ValueError("No valid customer purchase histories exist in the calibration window.")
+
+        # Pass aligned NumPy arrays (rather than independently indexed Series)
+        # to lifetimes, and validate the exact inputs before fitting.
+        fit_frequency = calibration["frequency"].to_numpy(dtype=float)
+        fit_recency = calibration["recency"].to_numpy(dtype=float)
+        fit_T = calibration["T"].to_numpy(dtype=float)
+        valid = (np.isfinite(fit_frequency) & np.isfinite(fit_recency) &
+                 np.isfinite(fit_T) & (fit_frequency >= 0) &
+                 (fit_recency >= 0) & (fit_T > 0) & (fit_recency <= fit_T))
+        if not valid.all():
+            invalid_count = int((~valid).sum())
+            raise ValueError(f"BG/NBD input validation rejected {invalid_count} rows (requires 0 <= recency <= T).")
+        fit_frequency, fit_recency, fit_T = (a[valid] for a in
+                                               (fit_frequency, fit_recency, fit_T))
+        if len(fit_frequency) < 2:
+            raise ValueError("At least two valid calibration customers are required for BG/NBD.")
+
         bg = BetaGeoFitter(penalizer_coef=0.01)
-        bg.fit(summary.frequency, summary.recency, summary.T)
-        summary["predicted_purchases_90d"] = bg.conditional_expected_number_of_purchases_up_to_time(
-            90, summary.frequency, summary.recency, summary.T)
+        bg.fit(frequency=fit_frequency, recency=fit_recency, T=fit_T)
+        # Lifetimes uses the same unit for T and the prediction horizon.
+        predicted = bg.conditional_expected_number_of_purchases_up_to_time(
+            t=90.0, frequency=fit_frequency, recency=fit_recency, T=fit_T)
+        scored = pd.DataFrame({"predicted_purchases_90d": np.asarray(predicted, dtype=float)},
+                              index=calibration.index[valid])
         actual = (hold.drop_duplicates(["Customer ID", "InvoiceDate"])
-                  .groupby("Customer ID").InvoiceDate.nunique().rename("actual_holdout_purchase_days"))
-        scored = summary[["predicted_purchases_90d"]].join(actual, how="left").fillna(
+                  .groupby("Customer ID")["InvoiceDate"].nunique()
+                  .rename("actual_holdout_purchase_days"))
+        scored = scored.join(actual, how="left").fillna(
             {"actual_holdout_purchase_days": 0})
-        result.update({"status": "bg_nbd_fitted", "customers_calibration": int(len(summary)),
+        scored["actual_holdout_purchase_days"] = scored["actual_holdout_purchase_days"].astype(int)
+
+        result.update({
+            "status": "bg_nbd_fitted",
+            "customers_calibration": int(len(calibration)),
             "customers_holdout": int(hold["Customer ID"].nunique()),
-            "calibration_end": str(calibration_end.date()), "holdout_end": str(holdout_end.date()),
+            "calibration_end": str(calibration_end.date()),
+            "holdout_end": str(holdout_end.date()),
+            "time_unit": "days",
+            "input_validation": {
+                "rows": int(len(fit_frequency)),
+                "invalid_rows_removed": int(len(calibration) - len(fit_frequency)),
+                "recency_exceeds_T_after_validation": 0,
+                "minimum_T_days": float(np.min(fit_T)),
+                "maximum_recency_days": float(np.max(fit_recency)),
+                "maximum_T_days": float(np.max(fit_T))
+            },
             "bg_nbd_parameters": {k: float(v) for k, v in bg.params_.items()},
             "holdout_purchase_day_mae": float(mean_absolute_error(
-                scored.actual_holdout_purchase_days, scored.predicted_purchases_90d)),
+                scored["actual_holdout_purchase_days"], scored["predicted_purchases_90d"])),
             "holdout_purchase_day_rmse": float(np.sqrt(np.mean(
-                (scored.actual_holdout_purchase_days-scored.predicted_purchases_90d)**2))),
+                (scored["actual_holdout_purchase_days"] - scored["predicted_purchases_90d"]) ** 2))),
             "holdout_customers_scored": int(len(scored)),
-            "holdout_actual_mean_purchase_days": float(scored.actual_holdout_purchase_days.mean()),
-            "holdout_predicted_mean_purchase_days": float(scored.predicted_purchases_90d.mean())})
+            "holdout_actual_mean_purchase_days": float(scored["actual_holdout_purchase_days"].mean()),
+            "holdout_predicted_mean_purchase_days": float(scored["predicted_purchases_90d"].mean())
+        })
+
         monetary = cal.groupby("Customer ID").agg(
             frequency=("Invoice", "nunique"), monetary_value=("LineRevenue", "sum"))
-        positive = monetary.loc[(monetary.frequency > 1) & (monetary.monetary_value > 0)].copy()
+        positive = monetary.loc[(monetary["frequency"] > 1) &
+                                (monetary["monetary_value"] > 0)].copy()
         corr = (float(positive[["frequency", "monetary_value"]].corr().iloc[0, 1])
                 if len(positive) > 2 else None)
         result["frequency_monetary_correlation"] = corr
         if cal["Country"].nunique() > 1:
-            result["gamma_gamma_status"] = "not_fitted_currency_safety_multiple_countries; fit separately by verified currency"
+            result["gamma_gamma_status"] = (
+                "not_fitted_currency_safety_multiple_countries; fit separately by verified currency")
         elif corr is None or corr >= 0:
-            result["gamma_gamma_status"] = "not_fitted_assumption_failed_positive_or_undefined_correlation"
+            result["gamma_gamma_status"] = (
+                "not_fitted_assumption_failed_positive_or_undefined_correlation")
         elif len(positive) > 30:
             gg = GammaGammaFitter(penalizer_coef=0.01)
-            gg.fit(positive.frequency, positive.monetary_value)
+            gg.fit(positive["frequency"], positive["monetary_value"])
             result["gamma_gamma_status"] = "fitted"
             result["gamma_gamma_parameters"] = {k: float(v) for k, v in gg.params_.items()}
         else:
             result["gamma_gamma_status"] = "not_fitted_insufficient_positive_repeat_customers"
+
         result["assumptions"] = [
             "BG/NBD frequency counts distinct customer purchase dates; same-day invoices are one purchase occasion.",
+            "Recency and customer age T use the same calibration end and are measured in days.",
             "Calibration and 90-day holdout windows are strictly separated.",
             "BG/NBD estimates purchase occasions, not revenue, profit or lifetime value.",
             "Gamma-Gamma requires suitable repeat-customer monetary behaviour and negative frequency/value correlation.",
-            "Country/currency is not verified; monetary estimates must not be compared across countries."]
+            "Country/currency is not verified; monetary estimates must not be compared across countries."
+        ]
         result["status"] = "completed_with_diagnostics"
         scored.to_csv(output_dir / "clv_holdout_predictions.csv", index=True)
     except Exception as exc:
-        result.update({"status": "unavailable_or_fit_failed", "reason": f"{type(exc).__name__}: {exc}"})
+        result.update({"status": "unavailable_or_fit_failed",
+                       "reason": f"{type(exc).__name__}: {exc}"})
     _json(output_dir / "clv_diagnostics.json", result)
     return result
-
 def churn_survival(transactions: pd.DataFrame, snapshot: pd.DataFrame, output_dir: Path) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     result = {"churn_definition": "customer has no observed purchase for 90 days before the dataset end",

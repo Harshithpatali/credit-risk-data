@@ -59,3 +59,19 @@ def test_monitoring_explains_high_recency_shift(tmp_path):
     assert drift["psi"] >= .25
     assert drift["current_median_days"] > drift["reference_median_days"]
     assert "seasonality" in drift["interpretation"]
+def test_bgnbd_calibration_summary_enforces_recency_within_observation_time():
+    from retailgrowth.analytics.advanced import _bgnbd_calibration_summary
+    calibration = pd.DataFrame({
+        "Customer ID": [1, 1, 2, 2, 2, 3],
+        "InvoiceDate": pd.to_datetime([
+            "2020-01-01", "2020-03-01", "2020-02-01",
+            "2020-02-10", "2020-04-01", "2020-04-01"
+        ]),
+    })
+    summary = _bgnbd_calibration_summary(calibration, pd.Timestamp("2020-05-01"))
+    assert not summary.empty
+    assert (summary["frequency"] >= 0).all()
+    assert (summary["recency"] >= 0).all()
+    assert (summary["T"] > 0).all()
+    assert (summary["recency"] <= summary["T"]).all()
+

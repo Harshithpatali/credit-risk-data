@@ -7,7 +7,7 @@ import pandas as pd
 from retailgrowth.analytics.basket import product_affinity
 from retailgrowth.analytics.eda import run_eda
 from retailgrowth.analytics.segmentation import segment_customers, segment_profiles
-from retailgrowth.analytics.advanced import clv_analysis, churn_survival, cohort_analysis, monitoring
+from retailgrowth.analytics.advanced import (clv_analysis, churn_survival, cohort_analysis, monitoring, rolling_backtest)
 from retailgrowth.analytics.boosted_models import run_boosted_benchmarks
 from retailgrowth.config import INTERIM_DATA_DIR, PROCESSED_DATA_DIR, RAW_DATA_DIR
 from retailgrowth.data.preprocessing import clean_transactions
@@ -45,6 +45,7 @@ def run_pipeline(source_path: Path | None = None) -> dict:
     segment_profiles(segmented).to_csv(reports / "segment_profiles.csv", index=False)
     product_affinity(clean).to_csv(reports / "product_affinity.csv", index=False)
     evaluation = train_customer_models(snapshot, Path("models"))
+    rolling = rolling_backtest(snapshot, reports)
     boosted = run_boosted_benchmarks(snapshot, reports)
     clv = clv_analysis(clean, reports)
     survival = churn_survival(clean, snapshot, reports)
@@ -52,7 +53,7 @@ def run_pipeline(source_path: Path | None = None) -> dict:
     (reports / "cohort_summary.json").write_text(json.dumps(cohorts, indent=2))
     monitor = monitoring(clean, snapshot, reports)
     return {"quality": audit, "eda": eda, "evaluation": evaluation,
-            "boosted_models": boosted, "clv": clv, "survival": survival,
+            "rolling_backtest": rolling, "boosted_models": boosted, "clv": clv, "survival": survival,
             "cohorts": cohorts, "monitoring": monitor}
 
 def main() -> None:
