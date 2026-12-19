@@ -2,6 +2,14 @@ name: RetailGrowth analytics pipeline
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, flagship-analytics]
+    paths:
+      - "src/**"
+      - "app/**"
+      - "tests/**"
+      - "requirements.txt"
+      - ".github/workflows/pipeline.yml"
 
 permissions:
   contents: read
@@ -9,7 +17,7 @@ permissions:
 jobs:
   analytics:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,7 +31,7 @@ jobs:
           pip install -e .
       - name: Run tests
         run: pytest -q
-      - name: Run data and modelling pipeline
+      - name: Run complete analytics pipeline
         env:
           HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
           HF_S3_SECRET_ACCESS_KEY: ${{ secrets.HF_S3_SECRET_ACCESS_KEY }}
@@ -34,7 +42,7 @@ jobs:
       - name: Upload reproducible outputs
         uses: actions/upload-artifact@v4
         with:
-          name: retailgrowth-run-${{ github.run_number }}
+          name: retailgrowth-flagship-${{ github.run_number }}
           path: |
             reports/
             models/evaluation.json

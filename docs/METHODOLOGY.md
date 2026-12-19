@@ -1,27 +1,22 @@
-# Methodology and modelling standards
+# Methodology and validation safeguards
 
-## Source and data quality
-Record the source version, licence/terms, date coverage, schema, missingness, duplicate records,
-returns/cancellations, negative quantities/prices and customer identifier coverage.
+## Currency
+The dataset does not provide an explicit currency field. Keep monetary values in source units, report them by country, and do not compare/sum across countries as a common currency. Customer model inputs use within-country monetary percentile rather than raw monetary amount.
 
-## Unit of analysis
-State whether an analysis is transaction-, invoice-, product- or customer-level. Document all
-aggregation rules and currency assumptions.
+## Temporal targets and leakage
+Features use transactions on or before each cutoff. The target covers the following 90 days. A training snapshot is eligible for a test origin only after its entire target horizon has ended by that origin. Customer ID, cutoff timestamps, target columns and raw monetary values are excluded from predictive features.
 
-## Temporal validation
-For predictive tasks define an observation window and a future outcome window. Prevent future
-transactions from entering historical features. Use chronological holdouts and document cutoff dates.
+## CLV
+BG/NBD is fitted to customer transaction frequency. Gamma-Gamma monetary modelling is only defensible when repeat-customer assumptions and the frequency/monetary relationship are suitable. Monetary CLV must be fitted within a verified currency group. The current pipeline deliberately withholds pooled Gamma-Gamma monetary CLV when multiple countries are present.
 
-## Baselines first
-Compare advanced methods against transparent heuristics. Record split dates, features, metrics,
-random seeds and model versions.
+## Churn and survival
+Operational churn is defined as no purchase for 90 days. Kaplan-Meier time-to-event estimates use right-censoring at the dataset end. The threshold is a modelling choice, not a universal churn definition.
 
-## Causal interpretation
-Transaction history is observational. It can support descriptive and predictive analysis, but does
-not by itself establish that marketing caused incremental revenue. Use a valid experiment or a
-defensible quasi-experimental design. If treatment assignment or effects are simulated, label them
-as simulation outputs, not real campaign impact.
+## Model evaluation
+Use rolling temporal origins and compare simple and boosted models on identical matured folds. Report average precision, ROC-AUC and Brier score. SHAP is an attribution method, not causal evidence.
 
-## Reporting
-State the unit of analysis, prediction horizon, metric definition, uncertainty, assumptions and
-limitations. Publish only results reproduced by the project pipeline.
+## Cohorts and monitoring
+Retention is the share of a cohort purchasing in each calendar month. Feature drift uses population stability index (PSI) as a screening statistic, not an automatic retraining trigger. Track data quality and model metrics by origin.
+
+## Limitations
+Online Retail II is observational and covers a limited period. It cannot identify causal campaign effects. Any unavailable/failed model fit must be reported as unavailable, not silently represented as a successful result.

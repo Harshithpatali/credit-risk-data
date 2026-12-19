@@ -1,4 +1,4 @@
-"""Interactive dashboard for generated RetailGrowth artefacts."""
+"""Executive decision-support dashboard for RetailGrowth Intelligence."""
 from __future__ import annotations
 import json
 from pathlib import Path
@@ -6,53 +6,66 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-st.set_page_config(page_title="RetailGrowth Intelligence",page_icon="🛍️",layout="wide")
-st.title("RetailGrowth Intelligence")
-st.caption("Customer, revenue, retention and product intelligence | UCI Online Retail II")
-
-def read_json(path:Path):
+ROOT = Path(__file__).resolve().parents[1]
+def read_json(name: str):
+    path = ROOT / name
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+def read_csv(name: str):
+    path = ROOT / name
+    return pd.read_csv(path) if path.exists() else pd.DataFrame()
 
-quality=read_json(Path("data/interim/quality_audit.json"))
-eda=read_json(Path("reports/eda/eda_summary.json"))
-evaluation=read_json(Path("models/evaluation.json"))
-if eda is None:
-    st.warning("No pipeline outputs found. Configure bucket credentials and run the pipeline.")
-    st.code("python -m retailgrowth.pipeline",language="bash")
+st.set_page_config(page_title="RetailGrowth Intelligence", page_icon="🛍️", layout="wide")
+st.title("RetailGrowth Intelligence")
+st.caption("Evidence-led customer, retention, product and risk analytics | UCI Online Retail II")
+eda, quality, evaluation = read_json("reports/eda/eda_summary.json"), read_json(
+    "data/interim/quality_audit.json"), read_json("models/evaluation.json")
+if not eda:
+    st.warning("No generated outputs found. Run the analytics pipeline first.")
+    st.code("python -m retailgrowth.pipeline", language="bash")
     st.stop()
-a,b,c,d=st.columns(4)
-a.metric("Sales lines",f"{eda['rows']:,}")
-b.metric("Customers",f"{eda['customers']:,}")
-c.metric("Invoices",f"{eda['invoices']:,}")
-d.metric("Gross sales value",f"{eda['gross_sales_value']:,.2f}")
-st.caption(f"Observed dates: {eda['date_min']} to {eda['date_max']}. Source currency is unchanged; no FX conversion.")
-overview,quality_tab,segments,baskets,models=st.tabs(["Overview","Data quality","Customer segments","Product affinity","Model evaluation"])
-with overview:
-    path=Path("reports/eda/monthly_trends.csv")
-    if path.exists():
-        frame=pd.read_csv(path)
-        st.plotly_chart(px.line(frame,x="year_month",y="revenue",title="Monthly sales value"),use_container_width=True)
-    path=Path("reports/eda/top_countries.csv")
-    if path.exists():
-        frame=pd.read_csv(path)
-        st.plotly_chart(px.bar(frame,x="Country",y="revenue",title="Top countries by sales"),use_container_width=True)
-with quality_tab:
-    st.json(quality or {"status":"quality audit unavailable"})
-with segments:
-    path=Path("reports/segment_profiles.csv")
-    if path.exists():
-        frame=pd.read_csv(path)
-        st.dataframe(frame,use_container_width=True)
-        st.plotly_chart(px.scatter(frame,x="median_recency_days",y="mean_revenue",size="customers",color="segment_id"),use_container_width=True)
+a,b,c,d = st.columns(4)
+a.metric("Sales transactions", f"{eda['rows']:,}")
+b.metric("Identified customers", f"{eda['customers']:,}")
+c.metric("Invoices", f"{eda['invoices']:,}")
+d.metric("Countries", f"{eda['countries']:,}")
+st.info(eda.get("sales_value_note", "Monetary values are source units, not FX-normalised."))
+tabs = st.tabs(["Executive overview","Data quality","Customer explorer","CLV & churn","Cohorts","Models & monitoring"])
+with tabs[0]:
+    monthly = read_csv("reports/eda/monthly_trends_by_country.csv")
+    if not monthly.empty:
+        country = st.selectbox("Country for monthly trend", sorted(monthly.Country.dropna().unique()))
+        st.plotly_chart(px.line(monthly[monthly.Country==country], x="year_month", y="invoices",
+                         title=f"Monthly invoices — {country}"), use_container_width=True)
+    profiles = read_csv("reports/segment_profiles.csv")
+    if not profiles.empty:
+        st.subheader("Customer segment profiles")
+        st.dataframe(profiles, use_container_width=True)
+with tabs[1]:
+    st.json(quality or {"status":"not available"})
+with tabs[2]:
+    customers = read_parquet("data/processed/customer_segments.parquet")
+    if not customers.empty:
+        customers["Customer ID"] = customers["Customer ID"].astype(str)
+        chosen = st.selectbox("Customer ID", sorted(customers["Customer ID"].unique()))
+        st.dataframe(customers[customers["Customer ID"]==chosen].T, use_container_width=True)
+        st.caption("Customer identifiers are shown for exploration only and are never model inputs.")
     else:
-        st.info("Run the pipeline to generate customer segments.")
-with baskets:
-    path=Path("reports/product_affinity.csv")
-    if path.exists():
-        st.dataframe(pd.read_csv(path).head(50),use_container_width=True)
-    else:
-        st.info("Run the pipeline to generate product affinity.")
-with models:
-    st.json(evaluation or {"status":"model evaluation unavailable"})
-    st.warning("Interpret metrics with the temporal cutoff, class balance and baseline comparison. This is not causal evidence.")
-st.caption("Observational transactions support descriptive and predictive analysis, not causal campaign claims.")
+        st.info("Customer-level segment output is generated by the pipeline.")
+with tabs[3]:
+    st.json(read_json("reports/clv_diagnostics.json") or {"status":"not available"})
+    st.json(read_json("reports/survival_diagnostics.json") or {"status":"not available"})
+    curve = read_csv("reports/customer_survival_curve.csv")
+    if not curve.empty:
+        st.plotly_chart(px.line(curve, x="duration_days", y="survival_probability",
+                         title="Kaplan–Meier probability of remaining purchase-active"), use_container_width=True)
+with tabs[4]:
+    cohort = read_csv("reports/cohort_retention_long.csv")
+    if not cohort.empty:
+        st.plotly_chart(px.line(cohort, x="cohort_age_month", y="retention", color="cohort_month",
+                         title="Cohort retention by cohort age"), use_container_width=True)
+    st.json(read_json("reports/cohort_summary.json") or {"status":"not available"})
+with tabs[5]:
+    st.json(evaluation or {"status":"not available"})
+    st.json(read_json("reports/monitoring_report.json") or {"status":"not available"})
+    st.warning("Compare folds and baselines. These observational data do not establish causal campaign impact.")
+st.caption("Currency is not verified in the source. Monetary metrics are not compared across countries.")
