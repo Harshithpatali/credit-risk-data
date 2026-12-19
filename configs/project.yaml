@@ -1,0 +1,11 @@
+project:
+  name: RetailGrowth Intelligence
+  version: 0.1.0
+data:
+  source: UCI Online Retail II
+  raw_dir: data/raw
+  interim_dir: data/interim
+  processed_dir: data/processed
+validation:
+  strategy: temporal
+  random_seed: 42
