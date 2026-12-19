@@ -19,7 +19,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
 
       - name: Install KaggleHub
         run: python -m pip install --upgrade pip kagglehub
@@ -34,7 +33,6 @@ jobs:
           import json
           import os
           import shutil
-          import tempfile
           from datetime import datetime, timezone
           from pathlib import Path
 
@@ -45,12 +43,10 @@ jobs:
                   "Missing KAGGLE_USERNAME or KAGGLE_KEY repository secrets."
               )
 
-          root = Path(tempfile.mkdtemp(prefix="kkbox-"))
           try:
               download_path = Path(
                   kagglehub.competition_download(
-                      "kkbox-churn-prediction-challenge",
-                      path=None,
+                      "kkbox-churn-prediction-challenge"
                   )
               )
 
@@ -67,6 +63,9 @@ jobs:
                       "sha256": digest.hexdigest(),
                   })
 
+              if not files:
+                  raise SystemExit("KaggleHub returned no files; refusing to create an empty manifest.")
+
               manifest = {
                   "dataset": "KKBox Churn Prediction Challenge",
                   "source": "https://www.kaggle.com/competitions/kkbox-churn-prediction-challenge",
@@ -80,15 +79,13 @@ jobs:
                   ),
               }
 
-              if not files:
-                  raise SystemExit("KaggleHub returned no files; refusing to create an empty manifest.")
-
               Path("kkbox-data-manifest.json").write_text(
                   json.dumps(manifest, indent=2), encoding="utf-8"
               )
               print(f"Audited {len(files)} files. Raw data will be deleted after this job.")
           finally:
-              shutil.rmtree(root, ignore_errors=True)
+              shutil.rmtree(Path.home() / ".cache" / "kagglehub", ignore_errors=True)
+              shutil.rmtree(Path.home() / ".cache" / "kaggle", ignore_errors=True)
           PY
 
       - name: Retain metadata manifest only
@@ -99,8 +96,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Remove downloaded data and temporary files
+      - name: Remove metadata manifest
         if: always()
-        run: |
-          rm -f kkbox-data-manifest.json
-          rm -rf ~/.cache/kagglehub ~/.cache/kaggle
+        run: rm -f kkbox-data-manifest.json
