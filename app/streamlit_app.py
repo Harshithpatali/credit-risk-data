@@ -13,12 +13,7 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-try:
-    _secret_api_url = st.secrets.get("RETAILGROWTH_API_URL", "")
-except Exception:
-    _secret_api_url = ""
-API_URL = (os.getenv("RETAILGROWTH_API_URL") or _secret_api_url or
-           "https://retailgrowth-intelligence-fastapi.onrender.com").rstrip("/")
+API_URL = os.getenv("RETAILGROWTH_API_URL", "https://retailgrowth-intelligence-fastapi.onrender.com").rstrip("/")
 TIMEOUT = 20
 
 
@@ -30,51 +25,60 @@ def api_get(path: str, params: dict | None = None):
 
 
 def show_api_error(exc: Exception) -> None:
-    st.error("The analytics API is not reachable or the requested output is unavailable.")
-    st.caption("Please try again in a moment. If the issue persists, check the service status.")
+    st.error("The analytics API could not be reached.")
+    st.caption(f"API: {API_URL} · {type(exc).__name__}: {exc}")
+    st.info("Check the FastAPI service health and retry. If this persists, inspect the Render deploy and application logs.")
 
 
+def metric_summary_frame(summary: dict) -> pd.DataFrame:
+    rows = []
+    for model, metrics in (summary or {}).items():
+        row = {"Model": model}
+        for metric, values in metrics.items():
+            row[f"{metric} mean"] = values.get("mean", values.get("mean_across_origins"))
+            row[f"{metric} SD"] = values.get("std", values.get("std_across_origins"))
+            if "origins" in values:
+                row[f"{metric} folds"] = values["origins"]
+            elif "folds" in values:
+                row[f"{metric} folds"] = values["folds"]
+        rows.append(row)
+    return pd.DataFrame(rows)
 
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap');
-:root { --ink:#172033; --muted:#718096; --line:#e8edf4; --accent:#635bff; --surface:#ffffff; }
-html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
-.stApp { background:linear-gradient(180deg,#f7f8fc 0%,#f4f6fb 100%); color:var(--ink); }
-.block-container { max-width:1500px; padding-top:2.2rem; padding-bottom:3rem; }
-h1,h2,h3 { font-family:'Manrope',sans-serif; letter-spacing:-.035em; color:var(--ink); }
-h1 { font-size:2.45rem !important; font-weight:800 !important; }
-h2 { font-size:1.45rem !important; font-weight:750 !important; }
-h3 { font-size:1.08rem !important; font-weight:700 !important; }
-[data-testid="stSidebar"] { background:#111827; border-right:1px solid #202b3e; }
-[data-testid="stSidebar"] * { color:#e5eaf3; }
-[data-testid="stSidebar"] [data-testid="stRadio"] label { padding:.55rem .7rem; border-radius:10px; }
-[data-testid="stSidebar"] [data-testid="stRadio"] label:hover { background:#202b3e; }
-.brand { display:flex; align-items:center; gap:12px; padding:.4rem 0 1.2rem; }
-.brand-mark { width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#817bff,#5146e5);display:flex;align-items:center;justify-content:center;font:800 22px Manrope;color:white;box-shadow:0 8px 22px #5146e544; }
-.brand-name { font:800 17px Manrope;color:white; }
-.brand-sub { font:700 9px 'DM Sans';letter-spacing:.15em;color:#8f9bb0;margin-top:3px; }
-.sidebar-note { color:#d1d8e5;font-size:12px;line-height:1.7;padding:.3rem .2rem; }
-.sidebar-note span { color:#8290a6; }
-[data-testid="stMetric"] { background:white; border:1px solid var(--line); padding:1.1rem 1.25rem; border-radius:16px; box-shadow:0 5px 20px #26345a08; }
-[data-testid="stMetricLabel"] p { color:#718096;font-weight:600;font-size:.82rem; }
-[data-testid="stMetricValue"] { color:#172033;font-family:Manrope;font-weight:800; }
-div[data-testid="stAlert"] { border-radius:13px; border:1px solid #dbe6ff; }
-.stSelectbox > div > div, .stTextInput input { border-radius:11px; }
-.stButton button { border-radius:10px; }
-[data-testid="stDataFrame"] { border:1px solid var(--line);border-radius:14px;overflow:hidden; }
-[data-testid="stPlotlyChart"] { background:white;border:1px solid var(--line);border-radius:16px;padding:12px 12px 0;box-shadow:0 5px 20px #26345a08; }
-hr { border-color:var(--line); }
-.eyebrow { color:#635bff;font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;margin-bottom:.4rem; }
-.page-subtitle { color:#718096;font-size:15px;margin-top:-.6rem;margin-bottom:1.6rem; }
-.section-kicker { color:#8490a3;font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase; }
-</style>
-""", unsafe_allow_html=True)
 
-st.markdown('<div class="eyebrow">CUSTOMER & REVENUE ANALYTICS</div>', unsafe_allow_html=True)
+def render_temporal_report(report: dict, heading: str) -> None:
+    if not report or report.get("status") == "not_available":
+        st.info(f"{heading} has not been published to storage yet.")
+        return
+    summary = report.get("uncertainty_across_origins") or report.get("summary_across_origins") or {}
+    table = metric_summary_frame(summary)
+    if not table.empty:
+        st.dataframe(table, use_container_width=True, hide_index=True)
+    folds = report.get("folds", [])
+    fold_rows = []
+    for fold in folds:
+        model_results = fold.get("models") or fold.get("metrics") or {}
+        for model, metrics in model_results.items():
+            if not isinstance(metrics, dict) or "average_precision" not in metrics:
+                continue
+            fold_rows.append({
+                "Test cutoff": fold.get("test_cutoff", fold.get("cutoff")),
+                "Model": model,
+                "Train rows": fold.get("train_rows"),
+                "Test rows": fold.get("test_rows"),
+                "Prevalence": metrics.get("prevalence", fold.get("test_prevalence")),
+                "Average precision": metrics.get("average_precision"),
+                "ROC-AUC": metrics.get("roc_auc"),
+                "Brier score": metrics.get("brier_score"),
+            })
+    if fold_rows:
+        st.markdown("**Fold-by-fold results**")
+        st.dataframe(pd.DataFrame(fold_rows), use_container_width=True, hide_index=True)
+    with st.expander(f"Technical details · {heading}"):
+        st.json(report)
+
 
 st.title("RetailGrowth Intelligence")
-st.markdown('<div class="page-subtitle">Customer growth · repeat purchase · retention · product intelligence</div>', unsafe_allow_html=True)
+st.caption("Customer growth · repeat purchase · retention · product intelligence")
 try:
     overview = api_get("/api/v1/overview")
 except Exception as exc:
@@ -83,26 +87,14 @@ except Exception as exc:
 
 eda = overview["eda"]
 quality = overview.get("quality", {})
-st.sidebar.markdown(
-    """
-    <div class="brand">
-      <div class="brand-mark">R</div>
-      <div><div class="brand-name">RetailGrowth</div>
-      <div class="brand-sub">INTELLIGENCE PLATFORM</div></div>
-    </div>
-    """, unsafe_allow_html=True
-)
-st.sidebar.markdown("---")
-st.sidebar.caption("DATASET  ·  UCI ONLINE RETAIL II")
+st.sidebar.markdown("### RetailGrowth")
+st.sidebar.caption("UCI Online Retail II · 2009–2011")
+st.sidebar.markdown(f"**API:** `{API_URL}`")
 page = st.sidebar.radio(
     "Workspace",
     ["Executive overview", "Customer intelligence", "Retention & CLV", "Models & monitoring", "Data quality"],
 )
-st.sidebar.markdown("---")
-st.sidebar.markdown(
-    '<div class="sidebar-note">Research & decision support<br><span>Not a causal attribution system.</span></div>',
-    unsafe_allow_html=True
-)
+st.sidebar.caption("Research and decision-support analytics. Not a causal attribution system.")
 
 if page == "Executive overview":
     st.subheader("Business overview")
@@ -218,18 +210,88 @@ elif page == "Models & monitoring":
     try:
         models = api_get("/api/v1/models")
         st.markdown("#### Rolling temporal evaluation")
-        st.json(models.get("rolling_backtest", {}))
+        render_temporal_report(models.get("rolling_backtest", {}), "Rolling temporal evaluation")
         st.markdown("#### Boosted model benchmarks")
-        st.json(models.get("boosted_models", {}))
+        render_temporal_report(models.get("boosted_models", {}), "Boosted model benchmarks")
+
+        validation = models.get("model_validation", {})
+        st.markdown("#### Decision-focused model validation")
+        if validation and validation.get("status") != "not_available":
+            summary = metric_summary_frame(validation.get("summary_across_origins", {}))
+            if not summary.empty:
+                st.dataframe(summary, use_container_width=True, hide_index=True)
+            selection = validation.get("model_selection", {})
+            if selection:
+                st.info(
+                    f"Review status: {selection.get('status', 'not assessed')} · "
+                    f"Candidate: {selection.get('selected_candidate') or 'None'}"
+                )
+            paired = validation.get("paired_average_precision_differences", {})
+            if paired:
+                paired_rows = []
+                for candidate, comparisons in paired.items():
+                    for comparator, values in comparisons.items():
+                        paired_rows.append({
+                            "Candidate": candidate, "Comparator / metric": comparator,
+                            "Mean difference": values.get("mean_difference"),
+                            "SD": values.get("std_difference"),
+                            "Origins": values.get("origins"),
+                        })
+                st.dataframe(pd.DataFrame(paired_rows), use_container_width=True, hide_index=True)
+            capacity_rows = []
+            for fold in validation.get("folds", []):
+                for model, metrics in fold.get("metrics", {}).items():
+                    for capacity, values in metrics.get("intervention_capacity", {}).items():
+                        capacity_rows.append({
+                            "Cutoff": fold.get("cutoff"), "Model": model, "Capacity": capacity,
+                            "Precision": values.get("precision"), "Recall": values.get("recall"),
+                            "Lift": values.get("lift_over_prevalence"),
+                        })
+            if capacity_rows:
+                st.markdown("**Intervention capacity sensitivity**")
+                st.dataframe(pd.DataFrame(capacity_rows), use_container_width=True, hide_index=True)
+            with st.expander("Full model-validation diagnostics"):
+                st.json(validation)
+        else:
+            st.info("The enhanced validation report will appear after the latest analytics pipeline finishes and syncs its outputs.")
     except Exception as exc:
         st.warning(f"Model reports unavailable: {exc}")
+
     try:
         monitor = api_get("/api/v1/monitoring")
         st.markdown("#### Data and feature monitoring")
+        quality_monitor = monitor.get("data_quality", {})
+        if quality_monitor:
+            cols = st.columns(4)
+            cols[0].metric("Clean rows", f"{quality_monitor.get('rows', 0):,}")
+            cols[1].metric("Missing customer ID", f"{quality_monitor.get('missing_customer_id_rate', 0):.1%}")
+            cols[2].metric("Duplicate rate", f"{quality_monitor.get('duplicate_rate', 0):.2%}")
+            cols[3].metric("Non-positive quantity", f"{quality_monitor.get('nonpositive_quantity_rate', 0):.2%}")
         drift = monitor.get("feature_drift", {})
         if drift:
-            st.dataframe(pd.DataFrame(drift).T, use_container_width=True)
-        st.json(monitor.get("recency_drift_guidance", {}))
+            drift_rows = []
+            for feature, values in drift.items():
+                drift_rows.append({
+                    "Feature": feature, "PSI": values.get("psi"),
+                    "Alert": values.get("screening_band", "not specified"),
+                    "Reference median (days)": values.get("reference_median_days"),
+                    "Current median (days)": values.get("current_median_days"),
+                    "Interpretation": values.get("interpretation", ""),
+                })
+            drift_df = pd.DataFrame(drift_rows)
+            st.dataframe(drift_df, use_container_width=True, hide_index=True)
+            if "psi" in drift_df:
+                st.plotly_chart(
+                    px.bar(drift_df, x="Feature", y="PSI", title="Feature population stability index (PSI)"),
+                    use_container_width=True,
+                )
+        guidance = monitor.get("recency_drift_guidance", {})
+        if guidance:
+            st.markdown("**How to interpret drift**")
+            st.caption("PSI is a screening alert, not proof of churn or model-performance decay.")
+            st.write(guidance.get("business_implications", []))
+        with st.expander("Raw monitoring diagnostics"):
+            st.json(monitor)
     except Exception as exc:
         st.warning(f"Monitoring report unavailable: {exc}")
     st.warning("Temporal validation is observational. Model performance does not establish causal campaign impact.")
