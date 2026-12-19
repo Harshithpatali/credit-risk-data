@@ -2,14 +2,22 @@ name: RetailGrowth analytics pipeline
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main, flagship-analytics]
+    paths:
+      - "src/**"
+      - "app/**"
+      - "tests/**"
+      - "requirements.txt"
+      - ".github/workflows/pipeline.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   analytics:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,9 +29,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -e .
+          pip install jupyter nbconvert ipykernel matplotlib
       - name: Run tests
         run: pytest -q
-      - name: Run data and modelling pipeline
+      - name: Run complete analytics pipeline
         env:
           HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
           HF_S3_SECRET_ACCESS_KEY: ${{ secrets.HF_S3_SECRET_ACCESS_KEY }}
@@ -31,12 +40,42 @@ jobs:
           HF_S3_ENDPOINT_URL: ${{ secrets.HF_S3_ENDPOINT_URL }}
           HF_S3_REGION: ${{ secrets.HF_S3_REGION }}
         run: python -m retailgrowth.pipeline
+      - name: Execute analysis notebooks and save cell outputs
+        run: |
+          jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb --ExecutePreprocessor.timeout=1800
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add notebooks/*.ipynb
+          if ! git diff --cached --quiet; then
+            git commit -m 'Save executed analysis notebook outputs'
+            git push origin HEAD:${GITHUB_REF_NAME}
+          fi
+      - name: Sync analytics data and results to Hugging Face Storage
+        env:
+          HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
+          HF_S3_SECRET_ACCESS_KEY: ${{ secrets.HF_S3_SECRET_ACCESS_KEY }}
+          HF_S3_BUCKET: ${{ secrets.HF_S3_BUCKET }}
+          HF_S3_ENDPOINT_URL: ${{ secrets.HF_S3_ENDPOINT_URL }}
+          HF_S3_REGION: ${{ secrets.HF_S3_REGION }}
+          HF_S3_ANALYTICS_PREFIX: retailgrowth/analytics/latest
+        run: python -c "from pathlib import Path; from retailgrowth.data.storage import upload_analytics; print(upload_analytics(Path('.')))"
+      - name: Verify Hugging Face hydration and FastAPI endpoints
+        env:
+          HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
+          HF_S3_SECRET_ACCESS_KEY: ${{ secrets.HF_S3_SECRET_ACCESS_KEY }}
+          HF_S3_BUCKET: ${{ secrets.HF_S3_BUCKET }}
+          HF_S3_ENDPOINT_URL: ${{ secrets.HF_S3_ENDPOINT_URL }}
+          HF_S3_REGION: ${{ secrets.HF_S3_REGION }}
+          HF_S3_ANALYTICS_PREFIX: retailgrowth/analytics/latest
+          HF_S3_SYNC_ON_STARTUP: "false"
+        run: python scripts/verify_hf_api_hydration.py
       - name: Upload reproducible outputs
         uses: actions/upload-artifact@v4
         with:
-          name: retailgrowth-run-${{ github.run_number }}
+          name: retailgrowth-flagship-${{ github.run_number }}
           path: |
             reports/
+            notebooks/*.ipynb
             models/evaluation.json
             data/interim/quality_audit.json
             data/processed/
