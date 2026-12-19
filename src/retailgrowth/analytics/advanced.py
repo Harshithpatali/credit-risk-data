@@ -15,7 +15,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.inspection import permutation_importance
 
 EXCLUDED = {"repeat_purchase_90d", "future_revenue", "future_invoices",
-            "cutoff_date", "horizon_end", "Customer ID"}
+            "cutoff_date", "horizon_end", "Customer ID", "monetary_revenue", "avg_order_value"}
 
 def _json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

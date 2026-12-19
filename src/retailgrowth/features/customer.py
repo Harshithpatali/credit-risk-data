@@ -10,11 +10,13 @@ def build_customer_snapshot(transactions: pd.DataFrame, cutoff: str | pd.Timesta
     cutoff_ts = pd.Timestamp(cutoff)
     horizon_end = cutoff_ts + pd.Timedelta(days=horizon_days)
     data = transactions.dropna(subset=["Customer ID"]).copy()
+    if "Country" not in data:
+        data["Country"] = "Unknown"
     history = data.loc[data.InvoiceDate <= cutoff_ts].copy()
     future = data.loc[data.InvoiceDate.gt(cutoff_ts) & data.InvoiceDate.le(horizon_end)].copy()
     if history.empty:
         raise ValueError("No customer history exists at the selected cutoff.")
-    if "Country" not in data:\n        data["Country"] = "Unknown"\n    grouped = history.groupby("Customer ID", observed=True)
+    grouped = history.groupby("Customer ID", observed=True)
     features = grouped.agg(recency_days=("InvoiceDate", lambda x: (cutoff_ts-x.max()).days),
         frequency_invoices=("Invoice", "nunique"), monetary_revenue=("LineRevenue", "sum"),
         quantity_sum=("Quantity", "sum"), unique_products=("StockCode", "nunique"),
@@ -25,9 +27,7 @@ def build_customer_snapshot(transactions: pd.DataFrame, cutoff: str | pd.Timesta
     features["avg_units_per_invoice"] = features.quantity_sum / features.frequency_invoices.clip(lower=1)
     features["purchase_rate_per_30d"] = features.frequency_invoices / (
         features.customer_age_days.clip(lower=30)/30)
-    # Within-country percentile avoids treating unverified currency units as comparable.
     features["monetary_percentile_country"] = features.groupby("country").monetary_revenue.rank(pct=True)
-    features = features.drop(columns=["monetary_revenue", "avg_order_value"])
     labels = future.groupby("Customer ID", observed=True).agg(
         future_invoices=("Invoice", "nunique"), future_revenue=("LineRevenue", "sum"))
     features = features.join(labels, how="left")
