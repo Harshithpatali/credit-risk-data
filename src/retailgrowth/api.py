@@ -79,7 +79,10 @@ def _sha256(path: Path) -> str:
 
 
 def _safe_artifact_path(relative_path: str) -> Path:
-    candidate = (PROJECT_ROOT / relative_path).resolve()
+    # Resolve relative to the same configurable directories used by dashboard readers.
+    candidate = Path(relative_path)
+    if not candidate.is_absolute():
+        candidate = (PROJECT_ROOT / candidate).resolve()
     root = PROJECT_ROOT.resolve()
     if candidate != root and root not in candidate.parents:
         raise ValueError(f"Manifest path escapes project directory: {relative_path}")
