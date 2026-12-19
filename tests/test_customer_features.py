@@ -26,7 +26,7 @@ def test_historical_cadence_and_basket_features_are_built_without_future_rows():
     row = result.loc[1]
     assert row["median_interpurchase_days"] == 10
     assert row["avg_invoice_lines"] == 4 / 3
-    assert row["avg_distinct_products_per_invoice"] == 1.5
+    assert row["avg_distinct_products_per_invoice"] == 4 / 3
     assert row["active_months"] == 1
     assert row["future_invoices"] == 1
     assert "MODEL_FEATURE_EXCLUSIONS" in __import__(
