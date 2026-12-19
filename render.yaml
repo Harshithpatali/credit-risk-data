@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: retailgrowth-intelligence-api
+    runtime: python
+    plan: free
+    region: singapore
+    branch: flagship-analytics
+    buildCommand: "pip install --upgrade pip && pip install -r requirements.txt && pip install -e ."
+    startCommand: "uvicorn retailgrowth.api:app --host 0.0.0.0 --port $PORT"
+    healthCheckPath: /health
+    envVars:
+      - key: HF_S3_ENDPOINT_URL
+        sync: false
+      - key: HF_S3_ACCESS_KEY_ID
+        sync: false
+      - key: HF_S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: HF_S3_BUCKET
+        value: credit-risk-storage
+      - key: HF_S3_REGION
+        value: us-east-1
+      - key: HF_S3_ANALYTICS_PREFIX
+        value: retailgrowth/analytics/latest
+      - key: HF_S3_SYNC_ON_STARTUP
+        value: "true"
