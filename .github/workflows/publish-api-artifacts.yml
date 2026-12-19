@@ -1,0 +1,88 @@
+name: Publish RetailGrowth API artefacts
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["RetailGrowth analytics pipeline"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download latest successful pipeline artefact
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: outputs
+      - name: Checkout repository
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v4
+      - name: Download latest pipeline artefact manually
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          run_id=$(gh run list --workflow pipeline.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$run_id"
+          gh run download "$run_id" --name "retailgrowth-run-$(gh run view "$run_id" --json number --jq '.number')" --dir outputs
+      - name: Build manifest and upload artefacts to Hugging Face bucket
+        env:
+          HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
+          HF_S3_SECRET_ACCESS_KEY: ${{ secrets.HF_S3_SECRET_ACCESS_KEY }}
+          HF_S3_BUCKET: ${{ secrets.HF_S3_BUCKET }}
+          HF_S3_ENDPOINT_URL: ${{ secrets.HF_S3_ENDPOINT_URL }}
+          HF_S3_REGION: ${{ secrets.HF_S3_REGION }}
+          HF_S3_PREFIX: retailgrowth/uci-online-retail-ii
+        run: |
+          python -m pip install boto3
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          import boto3
+          from botocore.config import Config
+
+          root = Path("outputs")
+          files = [p for p in root.rglob("*") if p.is_file()]
+          if not files:
+              raise SystemExit("No pipeline artefacts were downloaded.")
+
+          bucket = os.environ["HF_S3_BUCKET"]
+          prefix = os.environ["HF_S3_PREFIX"].strip("/")
+          client = boto3.client(
+              "s3",
+              endpoint_url=os.environ["HF_S3_ENDPOINT_URL"],
+              aws_access_key_id=os.environ["HF_S3_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["HF_S3_SECRET_ACCESS_KEY"],
+              region_name=os.getenv("HF_S3_REGION", "us-east-1"),
+              config=Config(s3={"addressing_style": "path"}),
+          )
+          artifacts = {}
+          for path in files:
+              relative = path.relative_to(root).as_posix()
+              key = f"{prefix}/{relative}"
+              payload = path.read_bytes()
+              digest = hashlib.sha256(payload).hexdigest()
+              client.upload_file(str(path), bucket, key)
+              name = relative
+              artifacts[name] = {
+                  "path": relative,
+                  "key": key,
+                  "size": len(payload),
+                  "sha256": digest,
+              }
+          manifest = json.dumps({"artifacts": artifacts}, indent=2).encode()
+          client.put_object(
+              Bucket=bucket,
+              Key=f"{prefix}/manifest.json",
+              Body=manifest,
+              ContentType="application/json",
+          )
+          print(f"Published {len(artifacts)} artefacts and manifest.")
+          PY
