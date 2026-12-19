@@ -58,3 +58,6 @@ GitHub Actions runs tests and the complete analytics pipeline on relevant pushes
 ## Source
 
 Chen, D. (2012). *Online Retail II*. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D. CC BY 4.0.
+
+
+Flagship analytics implementation is being validated by the branch workflow.
