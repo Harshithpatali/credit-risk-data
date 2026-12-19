@@ -207,6 +207,7 @@ def models() -> dict[str, Any]:
         "evaluation": _json("models/evaluation.json"),
         "rolling_backtest": _json("reports/rolling_backtest.json"),
         "boosted_models": _json("reports/boosted_model_benchmarks.json"),
+        "model_validation": _json("reports/model_validation.json"),
     }
 
 
