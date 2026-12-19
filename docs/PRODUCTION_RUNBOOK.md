@@ -2,12 +2,12 @@
 
 ## Architecture
 
-- **Backend:** Django read-only JSON API served by Gunicorn.
-- **Frontend:** Streamlit dashboard; it calls the Django API over HTTP.
+- **Backend:** FastAPI read-only JSON API served by Uvicorn.
+- **Frontend:** Streamlit dashboard; it calls the FastAPI API over HTTP.
 - **Persistent analytics storage:** Hugging Face S3-compatible bucket.
 - **Analytics generation:** Python pipeline and five executed Jupyter notebooks in GitHub Actions.
 
-The backend hydrates generated reports, curated customer datasets and model artefacts from Hugging Face at process startup. Raw source data remains in its separate source prefix.
+The backend hydrates generated reports, curated customer datasets and model artefacts from the S3-compatible bucket during process startup. Raw source data remains in its separate source prefix. The backend requires S3-compatible credentials only; an HF access token is not part of this runtime path.
 
 ## Reproduce locally
 
@@ -17,15 +17,17 @@ pip install -e .
 # Generate outputs locally if required:
 python -m retailgrowth.pipeline
 # Configure HF_S3_* environment variables to hydrate persisted results.
-gunicorn retailgrowth_django.wsgi:application --bind 0.0.0.0:8000
+uvicorn retailgrowth.api:app --host 0.0.0.0 --port 8000
 # In another terminal:
 RETAILGROWTH_API_URL=http://localhost:8000 streamlit run app/streamlit_app.py
 ```
 
-Django endpoints:
+## API endpoints
+
+All endpoints are read-only:
 - `GET /`
-- `GET /health`
-- `GET /ready`
+- `GET /health` — liveness check for Render.
+- `GET /ready` — readiness check for analytics hydration.
 - `GET /api/v1/overview`
 - `GET /api/v1/quality`
 - `GET /api/v1/trends`
@@ -40,63 +42,59 @@ Django endpoints:
 - `GET /api/v1/products`
 - `GET /api/v1/metadata`
 
-The API is read-only. It does not expose training or data mutation endpoints. `/health` is a liveness check; `/ready` reports whether the required analytics files have been hydrated and whether the local manifest identifies Hugging Face as the source.
+The API does not expose training or data mutation endpoints. `/health` deliberately does not depend on the bucket, so Render can distinguish a running process from unavailable analytics storage. `/ready` remains `not_ready` until all required files are present and the storage manifest is available.
 
-## Pipeline outputs
-
-- `data/interim/clean_transactions.parquet`: cleaned positive-sales transaction lines.
-- `data/interim/quality_audit.json`: source quality counts and exclusion audit.
-- `reports/eda/`: EDA summary, monthly/country/product tables and Plotly HTML.
-- `data/processed/customer_features.parquet`: temporal customer features and 90-day outcomes.
-- `data/processed/customer_segments.parquet`: latest snapshot segment assignments.
-- `reports/segment_profiles.csv` and `reports/product_affinity.csv`: descriptive outputs.
-- `models/*.joblib` and `models/evaluation.json`: fitted baseline models and holdout metrics.
-
-## Persistent Hugging Face analytics storage
+## Persistent analytics storage
 
 The source workbook remains under `retailgrowth/uci-online-retail-ii/`. Generated analytics are uploaded to:
 
 `hf://buckets/Harshith003/credit-risk-storage/retailgrowth/analytics/latest/`
 
-The upload step verifies each object's byte size and writes a SHA-256 manifest. Django downloads the manifest and each listed file at startup, verifies sizes and checksums, and persists the manifest locally. This is required because Render's filesystem is ephemeral.
+The upload step verifies each object's byte size and writes a SHA-256 manifest. FastAPI downloads the manifest and each listed file at startup, verifies sizes and checksums, and persists the manifest locally. This is required because Render's filesystem is ephemeral.
 
-### Render backend environment variables
+### Render web service
 
-Set these on the Django/Gunicorn Render service:
+Create or configure the dedicated Render web service with:
+- **Runtime:** Python
+- **Branch:** `flagship-analytics`
+- **Region:** Singapore
+- **Plan:** Free
+- **Build command:** `pip install --upgrade pip && pip install -r requirements.txt && pip install -e .`
+- **Start command:** `uvicorn retailgrowth.api:app --host 0.0.0.0 --port $PORT`
+- **Health check path:** `/health`
 
-- `DJANGO_SECRET_KEY`: a strong, unique secret.
-- `DJANGO_DEBUG=false`
-- `DJANGO_ALLOWED_HOSTS=YOUR-RENDER-SERVICE.onrender.com`
-- `HF_S3_ENDPOINT_URL`
-- `HF_S3_ACCESS_KEY_ID`
-- `HF_S3_SECRET_ACCESS_KEY`
-- `HF_S3_BUCKET=credit-risk-storage`
-- `HF_S3_REGION=us-east-1`
-- `HF_S3_ANALYTICS_PREFIX=retailgrowth/analytics/latest`
-- `HF_S3_SYNC_ON_STARTUP=true`
+Set the following environment variables in the Render service's Environment tab:
 
-Render start command:
+| Variable | Value |
+| --- | --- |
+| `HF_S3_ENDPOINT_URL` | Your Hugging Face S3-compatible endpoint |
+| `HF_S3_ACCESS_KEY_ID` | S3 access key ID |
+| `HF_S3_SECRET_ACCESS_KEY` | S3 secret access key |
+| `HF_S3_BUCKET` | `credit-risk-storage` |
+| `HF_S3_REGION` | `us-east-1` |
+| `HF_S3_ANALYTICS_PREFIX` | `retailgrowth/analytics/latest` |
+| `HF_S3_SYNC_ON_STARTUP` | `true` |
+| `CORS_ORIGINS` | Your Streamlit app origin, or `*` during initial API smoke testing |
 
-```bash
-gunicorn retailgrowth_django.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
-```
+Keep all credential values in Render environment variables. Do not commit them, paste them into chat, or put them in Streamlit Community Cloud secrets. Use bucket credentials with list/read-object access to the analytics prefix. The API only downloads objects; it does not need bucket write permission. No `HF_TOKEN` or Django settings are required.
 
-The Streamlit Community Cloud app only needs `RETAILGROWTH_API_URL`, set to the public Render service URL. Do not put Hugging Face credentials in Streamlit secrets.
+The Streamlit Community Cloud app only needs `RETAILGROWTH_API_URL`, set to the public Render service URL.
 
 ## Verification
 
-GitHub Actions runs:
-1. Unit tests.
-2. Full analytics pipeline and notebook execution.
-3. Analytics upload to Hugging Face.
-4. Clean-directory download and SHA-256 verification.
-5. Django test-client smoke checks for readiness, all dashboard endpoints and customer detail.
+Run the unit suite:
 
-Run the end-to-end check manually in an environment with the Hugging Face S3 variables:
+```bash
+pytest -q
+```
+
+Run the end-to-end check in an environment with the S3-compatible variables configured:
 
 ```bash
 python scripts/verify_hf_api_hydration.py
 ```
+
+That script hydrates into a clean temporary directory, checks the manifest and SHA-256 checksums, and smoke-tests the dashboard's API routes.
 
 ## Safeguards and limitations
 
