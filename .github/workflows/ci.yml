@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, flagship-analytics]
   pull_request:
-    branches: [main]
+    branches: [main, flagship-analytics]
 
 permissions:
   contents: read
@@ -25,3 +25,5 @@ jobs:
           pip install -e .
       - name: Run tests
         run: pytest -q
+      - name: Check FastAPI application import
+        run: python -c "from retailgrowth.api import app; print(app.title)"
