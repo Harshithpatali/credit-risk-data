@@ -30,12 +30,31 @@ def clean_transactions(frame: pd.DataFrame) -> tuple[pd.DataFrame,dict]:
     if "Customer ID" in data:
         data["Customer ID"]=pd.to_numeric(data["Customer ID"],errors="coerce").astype("Int64")
     data["LineRevenue"]=data["Quantity"]*data["Price"]
-    audit={"rows_input":int(before),"duplicate_rows":int(data.duplicated().sum()),
+    duplicate_mask = data.duplicated()
+    invoice_customer_counts = (
+        data.dropna(subset=["Invoice", "Customer ID"])
+        .groupby("Invoice")["Customer ID"].nunique()
+    )
+    positive_revenue = data.loc[
+        data["Quantity"].gt(0) & data["Price"].gt(0), "Quantity"
+    ] * data.loc[data["Quantity"].gt(0) & data["Price"].gt(0), "Price"]
+    revenue_q99 = float(positive_revenue.quantile(0.99)) if len(positive_revenue) else None
+    audit={"rows_input":int(before),"duplicate_rows":int(duplicate_mask.sum()),
+      "duplicate_rate":float(duplicate_mask.mean()) if before else 0.0,
+      "missing_invoice":int(data["Invoice"].isna().sum()),
+      "missing_stock_code":int(data["StockCode"].isna().sum()),
+      "missing_description":int(data["Description"].isna().sum()),
+      "missing_quantity":int(data["Quantity"].isna().sum()),
+      "missing_price":int(data["Price"].isna().sum()),
       "missing_invoice_date":int(data["InvoiceDate"].isna().sum()),
       "missing_customer_id":int(data["Customer ID"].isna().sum()) if "Customer ID" in data else before,
       "cancelled_invoice_rows":int(data["Invoice"].str.startswith("C",na=False).sum()),
       "nonpositive_quantity_rows":int((data["Quantity"]<=0).sum()),
-      "nonpositive_price_rows":int((data["Price"]<=0).sum())}
+      "nonpositive_price_rows":int((data["Price"]<=0).sum()),
+      "invoices_with_multiple_customer_ids":int((invoice_customer_counts > 1).sum()),
+      "positive_line_revenue_p99_source_units":revenue_q99,
+      "positive_line_revenue_above_p99_rows":int((positive_revenue > revenue_q99).sum()) if revenue_q99 is not None else 0,
+      "outlier_policy":"Flagged for investigation; positive high-value lines are not automatically removed."}
     data=data.drop_duplicates()
     valid=(data["InvoiceDate"].notna() & data["Invoice"].notna() & data["StockCode"].notna()
       & data["Quantity"].gt(0) & data["Price"].gt(0) & ~data["Invoice"].str.startswith("C",na=False))
