@@ -156,13 +156,28 @@ def clv_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
         if len(fit_frequency) < 2:
             raise ValueError("At least two valid calibration customers are required for BG/NBD.")
 
+        # Use weeks for optimiser conditioning, but keep the reported horizon at 90 days.
+        # The same scale must be used for recency, T and the prediction horizon.
+        fit_recency_weeks = fit_recency / 7.0
+        fit_T_weeks = fit_T / 7.0
+        stage = "fit"
         bg = BetaGeoFitter(penalizer_coef=0.01)
-        bg.fit(frequency=fit_frequency, recency=fit_recency, T=fit_T)
-        # Lifetimes uses the same unit for T and the prediction horizon.
-        predicted = bg.conditional_expected_number_of_purchases_up_to_time(
-            t=90.0, frequency=fit_frequency, recency=fit_recency, T=fit_T)
-        scored = pd.DataFrame({"predicted_purchases_90d": np.asarray(predicted, dtype=float)},
-                              index=calibration.index[valid])
+        bg.fit(frequency=fit_frequency, recency=fit_recency_weeks, T=fit_T_weeks)
+
+        stage = "predict"
+        predicted = np.asarray(
+            bg.conditional_expected_number_of_purchases_up_to_time(
+                t=90.0 / 7.0, frequency=fit_frequency,
+                recency=fit_recency_weeks, T=fit_T_weeks),
+            dtype=float
+        )
+        prediction_valid = np.isfinite(predicted) & (predicted >= 0)
+        scored = pd.DataFrame(
+            {"predicted_purchases_90d": predicted[prediction_valid]},
+            index=calibration.index[valid][prediction_valid]
+        )
+        if scored.empty:
+            raise ValueError("BG/NBD returned no finite non-negative 90-day purchase predictions.")
         actual = (hold.drop_duplicates(["Customer ID", "InvoiceDate"])
                   .groupby("Customer ID")["InvoiceDate"].nunique()
                   .rename("actual_holdout_purchase_days"))
@@ -170,6 +185,7 @@ def clv_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
             {"actual_holdout_purchase_days": 0})
         scored["actual_holdout_purchase_days"] = scored["actual_holdout_purchase_days"].astype(int)
 
+        stage = "evaluate_holdout"
         result.update({
             "status": "bg_nbd_fitted",
             "customers_calibration": int(len(calibration)),
@@ -185,6 +201,12 @@ def clv_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
                 "maximum_recency_days": float(np.max(fit_recency)),
                 "maximum_T_days": float(np.max(fit_T))
             },
+            "prediction_validation": {
+                "finite_nonnegative_predictions": int(prediction_valid.sum()),
+                "nonfinite_or_negative_predictions_excluded": int((~prediction_valid).sum()),
+                "prediction_mean": float(scored["predicted_purchases_90d"].mean()),
+                "prediction_max": float(scored["predicted_purchases_90d"].max())
+            },
             "bg_nbd_parameters": {k: float(v) for k, v in bg.params_.items()},
             "holdout_purchase_day_mae": float(mean_absolute_error(
                 scored["actual_holdout_purchase_days"], scored["predicted_purchases_90d"])),
@@ -195,6 +217,7 @@ def clv_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
             "holdout_predicted_mean_purchase_days": float(scored["predicted_purchases_90d"].mean())
         })
 
+        stage = "gamma_gamma"
         monetary = cal.groupby("Customer ID").agg(
             frequency=("Invoice", "nunique"), monetary_value=("LineRevenue", "sum"))
         positive = monetary.loc[(monetary["frequency"] > 1) &
@@ -227,7 +250,7 @@ def clv_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
         result["status"] = "completed_with_diagnostics"
         scored.to_csv(output_dir / "clv_holdout_predictions.csv", index=True)
     except Exception as exc:
-        result.update({"status": "unavailable_or_fit_failed",
+        result.update({"status": "unavailable_or_fit_failed", "failed_stage": locals().get("stage", "initialisation"),
                        "reason": f"{type(exc).__name__}: {exc}"})
     _json(output_dir / "clv_diagnostics.json", result)
     return result
