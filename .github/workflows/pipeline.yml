@@ -12,7 +12,7 @@ on:
       - ".github/workflows/pipeline.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   analytics:
@@ -40,28 +40,9 @@ jobs:
           HF_S3_ENDPOINT_URL: ${{ secrets.HF_S3_ENDPOINT_URL }}
           HF_S3_REGION: ${{ secrets.HF_S3_REGION }}
         run: python -m retailgrowth.pipeline
-      - name: Execute analysis notebooks and save cell outputs
+      - name: Execute analysis notebooks for workflow artifacts
         run: |
           jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb --ExecutePreprocessor.timeout=1800
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add notebooks/*.ipynb
-          if ! git diff --cached --quiet; then
-            git commit -m 'Save executed analysis notebook outputs'
-            # Direct commits may land while notebooks execute. Rebase generated
-            # notebook changes onto the current branch head before pushing.
-            for attempt in 1 2 3; do
-              git fetch origin "${GITHUB_REF_NAME}"
-              git rebase "origin/${GITHUB_REF_NAME}"
-              if git push origin HEAD:"${GITHUB_REF_NAME}"; then
-                break
-              fi
-              if [ "${attempt}" -eq 3 ]; then
-                echo "Could not push executed notebooks after three attempts."
-                exit 1
-              fi
-            done
-          fi
       - name: Sync analytics data and results to Hugging Face Storage
         env:
           HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
