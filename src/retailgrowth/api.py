@@ -79,13 +79,24 @@ def _sha256(path: Path) -> str:
 
 
 def _safe_artifact_path(relative_path: str) -> Path:
-    # Resolve relative to the same configurable directories used by dashboard readers.
-    candidate = Path(relative_path)
-    if not candidate.is_absolute():
-        candidate = (PROJECT_ROOT / candidate).resolve()
-    root = PROJECT_ROOT.resolve()
-    if candidate != root and root not in candidate.parents:
-        raise ValueError(f"Manifest path escapes project directory: {relative_path}")
+    # Resolve under the configured data/report/model roots so Render can use
+    # a writable temporary directory without changing application contracts.
+    raw = Path(relative_path)
+    if raw.is_absolute():
+        candidate = raw.resolve()
+    else:
+        parts = raw.parts
+        if parts and parts[0] == "data":
+            candidate = (DATA_DIR / Path(*parts[1:])).resolve()
+        elif parts and parts[0] in {"reports", "models"}:
+            base = REPORTS_DIR if parts[0] == "reports" else MODELS_DIR
+            candidate = (base.parent / raw).resolve() if base.name == parts[0] else (base / Path(*parts[1:])).resolve()
+        else:
+            candidate = (PROJECT_ROOT / raw).resolve()
+
+    allowed_roots = [PROJECT_ROOT.resolve(), DATA_DIR.resolve(), REPORTS_DIR.resolve(), MODELS_DIR.resolve()]
+    if not any(candidate == root or root in candidate.parents for root in allowed_roots):
+        raise ValueError(f"Manifest path escapes configured artefact directories: {relative_path}")
     return candidate
 
 
