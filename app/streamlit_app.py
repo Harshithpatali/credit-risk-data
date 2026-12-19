@@ -94,7 +94,6 @@ st.sidebar.markdown(
 )
 st.sidebar.markdown("---")
 st.sidebar.caption("DATASET  ·  UCI ONLINE RETAIL II")
-st.sidebar.markdown(f"**API:** `{API_URL}`")
 page = st.sidebar.radio(
     "Workspace",
     ["Executive overview", "Customer intelligence", "Retention & CLV", "Models & monitoring", "Data quality"],
