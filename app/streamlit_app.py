@@ -26,8 +26,53 @@ def api_get(path: str, params: dict | None = None):
 
 def show_api_error(exc: Exception) -> None:
     st.error("The analytics API could not be reached.")
-    st.caption(f"API: {API_URL} · {type(exc).__name__}: {exc}")
+    st.caption(f"Connection detail: {type(exc).__name__}: {exc}")
     st.info("Check the FastAPI service health and retry. If this persists, inspect the Render deploy and application logs.")
+
+
+
+def render_structured(data, title: str | None = None) -> None:
+    """Render nested API dictionaries/lists as readable tables, never raw JSON."""
+    if title:
+        st.markdown(f"**{title}**")
+    if data is None:
+        st.caption("No data available.")
+        return
+    if isinstance(data, dict):
+        scalar_rows, nested = [], []
+        for key, value in data.items():
+            if isinstance(value, dict):
+                for child_key, child_value in value.items():
+                    if isinstance(child_value, (dict, list)):
+                        nested.append((f"{key} · {child_key}", child_value))
+                    else:
+                        scalar_rows.append({"Metric": f"{key.replace('_', ' ').title()} · {child_key.replace('_', ' ').title()}", "Value": child_value})
+            elif isinstance(value, list):
+                nested.append((key.replace("_", " ").title(), value))
+            else:
+                scalar_rows.append({"Metric": key.replace("_", " ").title(), "Value": value})
+        if scalar_rows:
+            st.dataframe(pd.DataFrame(scalar_rows), use_container_width=True, hide_index=True)
+        for label, value in nested:
+            st.markdown(f"**{label}**")
+            if isinstance(value, list):
+                frame = pd.DataFrame(value) if value and all(isinstance(item, dict) for item in value) else None
+                if frame is not None and not frame.empty:
+                    st.dataframe(frame, use_container_width=True, hide_index=True)
+                elif value:
+                    st.write(value)
+                else:
+                    st.caption("No records.")
+            else:
+                render_structured(value)
+    elif isinstance(data, list):
+        frame = pd.DataFrame(data) if data and all(isinstance(item, dict) for item in data) else None
+        if frame is not None and not frame.empty:
+            st.dataframe(frame, use_container_width=True, hide_index=True)
+        else:
+            st.write(data)
+    else:
+        st.write(data)
 
 
 def metric_summary_frame(summary: dict) -> pd.DataFrame:
@@ -155,7 +200,7 @@ elif page == "Customer intelligence":
             ids = customers["Customer ID"].astype(str).tolist()
             selected_id = st.selectbox("Inspect customer", ids)
             detail = api_get(f"/api/v1/customers/{selected_id}")["customer"]
-            st.json(detail)
+            render_structured(detail, "Customer profile")
         else:
             st.info("No customers match these filters.")
     except Exception as exc:
@@ -171,7 +216,7 @@ elif page == "Retention & CLV":
             st.metric("Holdout MAE", f"{clv['holdout_purchase_day_mae']:.3f}"
                       if clv.get("holdout_purchase_day_mae") is not None else "N/A")
             st.metric("Customers scored", f"{clv.get('holdout_customers_scored', 0):,}")
-            st.json(clv)
+            render_structured(clv, "Purchase-frequency diagnostics")
     except Exception as exc:
         with left:
             st.warning(f"CLV diagnostics unavailable: {exc}")
@@ -179,7 +224,7 @@ elif page == "Retention & CLV":
         survival = api_get("/api/v1/survival")
         with right:
             st.markdown("#### Purchase-active survival")
-            st.json(survival["diagnostics"])
+            render_structured(survival["diagnostics"], "Survival diagnostics")
         curve = pd.DataFrame(survival["curve"])
         if not curve.empty:
             st.plotly_chart(
@@ -193,7 +238,7 @@ elif page == "Retention & CLV":
     try:
         cohorts = api_get("/api/v1/cohorts")
         st.markdown("#### Cohort retention")
-        st.json(cohorts["summary"])
+        render_structured(cohorts["summary"], "Cohort summary")
         cohort_df = pd.DataFrame(cohorts["retention"])
         if not cohort_df.empty:
             st.plotly_chart(
@@ -251,7 +296,7 @@ elif page == "Models & monitoring":
                 st.markdown("**Intervention capacity sensitivity**")
                 st.dataframe(pd.DataFrame(capacity_rows), use_container_width=True, hide_index=True)
             with st.expander("Full model-validation diagnostics"):
-                st.json(validation)
+                render_structured(validation)
         else:
             st.info("The enhanced validation report will appear after the latest analytics pipeline finishes and syncs its outputs.")
     except Exception as exc:
@@ -291,18 +336,18 @@ elif page == "Models & monitoring":
             st.caption("PSI is a screening alert, not proof of churn or model-performance decay.")
             st.write(guidance.get("business_implications", []))
         with st.expander("Raw monitoring diagnostics"):
-            st.json(monitor)
+            render_structured(monitor)
     except Exception as exc:
         st.warning(f"Monitoring report unavailable: {exc}")
     st.warning("Temporal validation is observational. Model performance does not establish causal campaign impact.")
 
 elif page == "Data quality":
     st.subheader("Source and processing quality")
-    st.json(quality)
+    render_structured(quality, "Data-quality audit")
     try:
         metadata = api_get("/api/v1/metadata")
         st.markdown("#### Definitions and safeguards")
-        st.json(metadata)
+        render_structured(metadata, "Definitions and safeguards")
     except Exception as exc:
         st.warning(f"Metadata unavailable: {exc}")
 
