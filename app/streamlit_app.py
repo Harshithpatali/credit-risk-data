@@ -31,7 +31,7 @@ def show_api_error(exc: Exception) -> None:
         "uvicorn retailgrowth.api:app --host 0.0.0.0 --port 8000",
         language="bash",
     )
-    st.info("Start the Django service and set RETAILGROWTH_API_URL to its public URL.")
+    st.info("Start the FastAPI service and set RETAILGROWTH_API_URL to its public URL.")
 
 
 st.title("RetailGrowth Intelligence")
