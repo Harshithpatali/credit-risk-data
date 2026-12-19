@@ -1,8 +1,4 @@
-"""FastAPI read-only service for RetailGrowth dashboard artefacts.
-
-The API deliberately serves the same JSON/row payloads represented by the
-Streamlit dashboard. Runtime object hydration is optional and checksum verified.
-"""
+"""FastAPI read-only service for RetailGrowth dashboard artefacts."""
 from __future__ import annotations
 
 import hashlib
@@ -31,8 +27,7 @@ HYDRATE_ON_STARTUP = os.getenv("HYDRATE_ARTIFACTS_ON_STARTUP", "true").lower() i
     "1", "true", "yes"
 }
 
-# All paths are relative to the project root. This is the complete artefact set
-# consumed by the current Streamlit dashboard.
+# Keep the dashboard's existing artifact names and JSON/row response shapes.
 DASHBOARD_ARTIFACTS: dict[str, Path] = {
     "quality": DATA_DIR / "interim" / "quality_audit.json",
     "eda": REPORTS_DIR / "eda" / "eda_summary.json",
@@ -44,8 +39,6 @@ DASHBOARD_ARTIFACTS: dict[str, Path] = {
     "evaluation": MODELS_DIR / "evaluation.json",
 }
 
-# API-visible artefacts and their object-store paths. The manifest itself is
-# stored at the configured prefix and lists sha256/size for each file.
 ARTIFACT_OBJECT_KEYS: dict[str, str] = {
     "quality": "data/interim/quality_audit.json",
     "eda": "reports/eda/eda_summary.json",
@@ -94,7 +87,7 @@ def _safe_artifact_path(relative_path: str) -> Path:
 
 
 def hydrate_artifacts() -> dict[str, Any]:
-    """Download manifest-declared artefacts and verify byte count + SHA-256."""
+    """Download manifest-declared files and verify their size and SHA-256."""
     bucket = os.getenv("HF_S3_BUCKET")
     prefix = os.getenv("HF_S3_PREFIX", "retailgrowth/uci-online-retail-ii").strip("/")
     if not bucket:
@@ -121,6 +114,7 @@ def hydrate_artifacts() -> dict[str, Any]:
             raise ValueError(
                 f"Manifest entry '{name}' requires path, key, sha256 and size."
             )
+
         destination = _safe_artifact_path(relative_path)
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_suffix(destination.suffix + ".download")
@@ -162,10 +156,7 @@ def _read_csv(path: Path) -> list[dict[str, Any]]:
     try:
         import pandas as pd
 
-        frame = pd.read_csv(path)
-        # Convert NaN/NaT values into JSON nulls and numpy scalars into Python values.
-        records = json.loads(frame.to_json(orient="records", date_format="iso"))
-        return records
+        return json.loads(pd.read_csv(path).to_json(orient="records", date_format="iso"))
     except Exception as exc:
         logger.exception("Unable to read CSV artefact %s", path)
         raise HTTPException(status_code=500, detail=f"Invalid artefact: {path.name}") from exc
@@ -182,7 +173,12 @@ def readiness_report() -> dict[str, Any]:
     missing = [name for name, result in checks.items() if not result["exists"]]
     credentials_present = all(
         os.getenv(key)
-        for key in ("HF_S3_ENDPOINT_URL", "HF_S3_ACCESS_KEY_ID", "HF_S3_SECRET_ACCESS_KEY", "HF_S3_BUCKET")
+        for key in (
+            "HF_S3_ENDPOINT_URL",
+            "HF_S3_ACCESS_KEY_ID",
+            "HF_S3_SECRET_ACCESS_KEY",
+            "HF_S3_BUCKET",
+        )
     )
     return {
         "status": "ready" if not missing else "not_ready",
@@ -200,8 +196,7 @@ async def lifespan(_: FastAPI):
             result = hydrate_artifacts()
             logger.info("Hydrated and verified %d artefacts", len(result["verified"]))
         except Exception:
-            # A failed hydration must be visible in readiness, but should not
-            # crash the process before health/readiness endpoints can explain it.
+            # Keep health/readiness reachable and expose incomplete hydration in /ready.
             logger.exception("Startup artefact hydration failed")
     yield
 
@@ -269,7 +264,6 @@ def product_affinity():
 
 @app.get("/api/v1/dashboard", tags=["dashboard"])
 def dashboard():
-    """Aggregate endpoint; each key uses the same payload as its standalone route."""
     return {
         "quality": _read_json(DASHBOARD_ARTIFACTS["quality"]),
         "eda": _read_json(DASHBOARD_ARTIFACTS["eda"]),
@@ -284,7 +278,7 @@ def dashboard():
 
 @app.post("/admin/hydrate", tags=["operations"])
 def hydrate():
-    """Manually hydrate verified artefacts; protect this endpoint before public use."""
+    """Manually hydrate verified files; restrict this endpoint before public exposure."""
     try:
         result = hydrate_artifacts()
     except Exception as exc:
