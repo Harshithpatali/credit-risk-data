@@ -13,9 +13,9 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.inspection import permutation_importance
+from retailgrowth.features.customer import MODEL_FEATURE_EXCLUSIONS
 
-EXCLUDED = {"repeat_purchase_90d", "future_revenue", "future_invoices",
-            "cutoff_date", "horizon_end", "Customer ID", "monetary_revenue", "avg_order_value"}
+EXCLUDED = MODEL_FEATURE_EXCLUSIONS
 
 def _json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
