@@ -19,6 +19,18 @@ A reproducible Data Science platform built on UCI Online Retail II. The pipeline
 - **Monitoring:** data-quality rates, feature PSI, recency distribution diagnostics and business interpretation, plus per-origin model metrics.
 - **Dashboard:** executive overview, country filter, data quality, customer-level explorer, CLV/survival, cohorts, model benchmarks and monitoring.
 
+## Analysis notebooks
+
+The `notebooks/` directory contains five executed, end-to-end notebooks:
+
+1. `00_data_understanding_and_quality.ipynb` — dataset profile, cleaning decisions and quality audit.
+2. `01_exploratory_data_analysis.ipynb` — transaction activity, country mix, product demand and distributions.
+3. `02_customer_features_and_segmentation.ipynb` — temporal customer features, segment profiles and feature relationships.
+4. `03_temporal_repeat_purchase_modelling.ipynb` — matured rolling-origin evaluation, uncertainty intervals and SHAP.
+5. `04_clv_survival_cohorts_and_monitoring.ipynb` — BG/NBD holdout diagnostics, survival, cohorts and PSI drift.
+
+The analytics workflow executes these notebooks after the pipeline. It saves outputs in the notebook files and commits the executed notebooks to `flagship-analytics`, so tables and plots appear below their source cells on GitHub. To execute locally after running the pipeline: `jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb --ExecutePreprocessor.cwd=notebooks`.
+
 ## Run locally
 
 ```bash
