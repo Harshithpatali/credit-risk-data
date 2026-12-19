@@ -13,7 +13,12 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-API_URL = os.getenv("RETAILGROWTH_API_URL", "https://retailgrowth-intelligence-fastapi.onrender.com").rstrip("/")
+try:
+    _secret_api_url = st.secrets.get("RETAILGROWTH_API_URL", "")
+except Exception:
+    _secret_api_url = ""
+API_URL = (os.getenv("RETAILGROWTH_API_URL") or _secret_api_url or
+           "https://retailgrowth-intelligence-fastapi.onrender.com").rstrip("/")
 TIMEOUT = 20
 
 
@@ -26,16 +31,50 @@ def api_get(path: str, params: dict | None = None):
 
 def show_api_error(exc: Exception) -> None:
     st.error("The analytics API is not reachable or the requested output is unavailable.")
-    st.caption(f"API: {API_URL} · {exc}")
-    st.code(
-        "uvicorn retailgrowth.api:app --host 0.0.0.0 --port 8000",
-        language="bash",
-    )
-    st.info("Start the FastAPI service and set RETAILGROWTH_API_URL to its public URL.")
+    st.caption("Please try again in a moment. If the issue persists, check the service status.")
 
+
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap');
+:root { --ink:#172033; --muted:#718096; --line:#e8edf4; --accent:#635bff; --surface:#ffffff; }
+html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
+.stApp { background:linear-gradient(180deg,#f7f8fc 0%,#f4f6fb 100%); color:var(--ink); }
+.block-container { max-width:1500px; padding-top:2.2rem; padding-bottom:3rem; }
+h1,h2,h3 { font-family:'Manrope',sans-serif; letter-spacing:-.035em; color:var(--ink); }
+h1 { font-size:2.45rem !important; font-weight:800 !important; }
+h2 { font-size:1.45rem !important; font-weight:750 !important; }
+h3 { font-size:1.08rem !important; font-weight:700 !important; }
+[data-testid="stSidebar"] { background:#111827; border-right:1px solid #202b3e; }
+[data-testid="stSidebar"] * { color:#e5eaf3; }
+[data-testid="stSidebar"] [data-testid="stRadio"] label { padding:.55rem .7rem; border-radius:10px; }
+[data-testid="stSidebar"] [data-testid="stRadio"] label:hover { background:#202b3e; }
+.brand { display:flex; align-items:center; gap:12px; padding:.4rem 0 1.2rem; }
+.brand-mark { width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#817bff,#5146e5);display:flex;align-items:center;justify-content:center;font:800 22px Manrope;color:white;box-shadow:0 8px 22px #5146e544; }
+.brand-name { font:800 17px Manrope;color:white; }
+.brand-sub { font:700 9px 'DM Sans';letter-spacing:.15em;color:#8f9bb0;margin-top:3px; }
+.sidebar-note { color:#d1d8e5;font-size:12px;line-height:1.7;padding:.3rem .2rem; }
+.sidebar-note span { color:#8290a6; }
+[data-testid="stMetric"] { background:white; border:1px solid var(--line); padding:1.1rem 1.25rem; border-radius:16px; box-shadow:0 5px 20px #26345a08; }
+[data-testid="stMetricLabel"] p { color:#718096;font-weight:600;font-size:.82rem; }
+[data-testid="stMetricValue"] { color:#172033;font-family:Manrope;font-weight:800; }
+div[data-testid="stAlert"] { border-radius:13px; border:1px solid #dbe6ff; }
+.stSelectbox > div > div, .stTextInput input { border-radius:11px; }
+.stButton button { border-radius:10px; }
+[data-testid="stDataFrame"] { border:1px solid var(--line);border-radius:14px;overflow:hidden; }
+[data-testid="stPlotlyChart"] { background:white;border:1px solid var(--line);border-radius:16px;padding:12px 12px 0;box-shadow:0 5px 20px #26345a08; }
+hr { border-color:var(--line); }
+.eyebrow { color:#635bff;font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;margin-bottom:.4rem; }
+.page-subtitle { color:#718096;font-size:15px;margin-top:-.6rem;margin-bottom:1.6rem; }
+.section-kicker { color:#8490a3;font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase; }
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown('<div class="eyebrow">CUSTOMER & REVENUE ANALYTICS</div>', unsafe_allow_html=True)
 
 st.title("RetailGrowth Intelligence")
-st.caption("Customer growth · repeat purchase · retention · product intelligence")
+st.markdown('<div class="page-subtitle">Customer growth · repeat purchase · retention · product intelligence</div>', unsafe_allow_html=True)
 try:
     overview = api_get("/api/v1/overview")
 except Exception as exc:
@@ -44,14 +83,27 @@ except Exception as exc:
 
 eda = overview["eda"]
 quality = overview.get("quality", {})
-st.sidebar.markdown("### RetailGrowth")
-st.sidebar.caption("UCI Online Retail II · 2009–2011")
+st.sidebar.markdown(
+    """
+    <div class="brand">
+      <div class="brand-mark">R</div>
+      <div><div class="brand-name">RetailGrowth</div>
+      <div class="brand-sub">INTELLIGENCE PLATFORM</div></div>
+    </div>
+    """, unsafe_allow_html=True
+)
+st.sidebar.markdown("---")
+st.sidebar.caption("DATASET  ·  UCI ONLINE RETAIL II")
 st.sidebar.markdown(f"**API:** `{API_URL}`")
 page = st.sidebar.radio(
     "Workspace",
     ["Executive overview", "Customer intelligence", "Retention & CLV", "Models & monitoring", "Data quality"],
 )
-st.sidebar.caption("Research and decision-support analytics. Not a causal attribution system.")
+st.sidebar.markdown("---")
+st.sidebar.markdown(
+    '<div class="sidebar-note">Research & decision support<br><span>Not a causal attribution system.</span></div>',
+    unsafe_allow_html=True
+)
 
 if page == "Executive overview":
     st.subheader("Business overview")
