@@ -13,7 +13,7 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-API_URL = os.getenv("RETAILGROWTH_API_URL", "http://localhost:8000").rstrip("/")
+API_URL = os.getenv("RETAILGROWTH_API_URL", "https://retailgrowth-intelligence-fastapi.onrender.com").rstrip("/")
 TIMEOUT = 20
 
 
