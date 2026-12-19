@@ -30,8 +30,9 @@ def run_pipeline(source_path: Path | None = None) -> dict:
     (INTERIM_DATA_DIR / "quality_audit.json").write_text(json.dumps(audit, indent=2))
     eda = run_eda(clean, reports / "eda")
     latest = clean.InvoiceDate.max().normalize()
-    # 120-day spacing ensures each 90-day label window matures before the next origin.
-    cutoffs = [latest-pd.Timedelta(days=d) for d in (365,245,125)]
+    # Six 90-day-spaced origins provide five prospective test folds.
+    # Each prior 90-day target window matures exactly by the next origin.
+    cutoffs = [latest-pd.Timedelta(days=d) for d in (540,450,360,270,180,90)]
     snapshots = [build_customer_snapshot(clean,c,90) for c in cutoffs
         if (clean.InvoiceDate<=c).any() and (clean.InvoiceDate>c+pd.Timedelta(days=90)).any()]
     if len(snapshots)<2:
