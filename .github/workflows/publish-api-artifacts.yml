@@ -15,9 +15,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository (required for manual run context)
+      - name: Checkout repository (manual trigger support)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@v4
-      - name: Download artefact from completed pipeline
+      - name: Download artefacts from completed analytics pipeline
         if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@v4
         with:
@@ -25,7 +26,7 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           name: retailgrowth-run-${{ github.event.workflow_run.run_number }}
           path: outputs
-      - name: Download latest successful pipeline artefact (manual run)
+      - name: Download artefacts from latest successful analytics pipeline
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -33,7 +34,7 @@ jobs:
           run_id=$(gh run list --workflow pipeline.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           test -n "$run_id"
           gh run download "$run_id" --dir outputs
-      - name: Build manifest and upload artefacts to Hugging Face bucket
+      - name: Build manifest and upload to Hugging Face bucket
         env:
           HF_S3_ACCESS_KEY_ID: ${{ secrets.HF_S3_ACCESS_KEY_ID }}
           HF_S3_SECRET_ACCESS_KEY: ${{ secrets.HF_S3_SECRET_ACCESS_KEY }}
@@ -44,26 +45,14 @@ jobs:
         run: |
           python -m pip install boto3
           python - <<'PY'
-          import hashlib, json, os
+          import hashlib
+          import json
+          import os
           from pathlib import Path
           import boto3
           from botocore.config import Config
 
           root = Path("outputs")
-          files = [path for path in root.rglob("*") if path.is_file()]
-          if not files:
-              raise SystemExit("No pipeline artefacts were downloaded.")
-
-          bucket = os.environ["HF_S3_BUCKET"]
-          prefix = os.environ["HF_S3_PREFIX"].strip("/")
-          client = boto3.client(
-              "s3",
-              endpoint_url=os.environ["HF_S3_ENDPOINT_URL"],
-              aws_access_key_id=os.environ["HF_S3_ACCESS_KEY_ID"],
-              aws_secret_access_key=os.environ["HF_S3_SECRET_ACCESS_KEY"],
-              region_name=os.getenv("HF_S3_REGION", "us-east-1"),
-              config=Config(s3={"addressing_style": "path"}),
-          )
           aliases = {
               "data/interim/quality_audit.json": "quality",
               "reports/eda/eda_summary.json": "eda",
@@ -75,34 +64,44 @@ jobs:
               "models/evaluation.json": "evaluation",
           }
           artifacts = {}
-          for path in files:
-              relative = path.relative_to(root).as_posix()
-              # Workflow artifact uploads place the selected paths under a common root.
-              while relative.startswith("outputs/"):
-                  relative = relative[len("outputs/"):]
-              name = aliases.get(relative)
-              if name is None:
-                  continue
-              key = f"{prefix}/{relative}"
+          bucket = os.environ["HF_S3_BUCKET"]
+          prefix = os.environ["HF_S3_PREFIX"].strip("/")
+          client = boto3.client(
+              "s3",
+              endpoint_url=os.environ["HF_S3_ENDPOINT_URL"],
+              aws_access_key_id=os.environ["HF_S3_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["HF_S3_SECRET_ACCESS_KEY"],
+              region_name=os.getenv("HF_S3_REGION", "us-east-1"),
+              config=Config(s3={"addressing_style": "path"}),
+          )
+
+          for local_path, name in aliases.items():
+              path = root / local_path
+              if not path.is_file():
+                  # download-artifact can add an extra top-level directory
+                  matches = list(root.rglob(Path(local_path).name))
+                  matches = [p for p in matches if p.as_posix().endswith(local_path)]
+                  if len(matches) != 1:
+                      raise SystemExit(
+                          f"Expected exactly one artifact for {local_path}; got {len(matches)}"
+                      )
+                  path = matches[0]
               payload = path.read_bytes()
               digest = hashlib.sha256(payload).hexdigest()
-              client.upload_file(str(path), bucket, key)
+              object_key = f"{prefix}/{local_path}"
+              client.upload_file(str(path), bucket, object_key)
               artifacts[name] = {
-                  "path": relative,
-                  "key": key,
+                  "path": local_path,
+                  "key": object_key,
                   "size": len(payload),
                   "sha256": digest,
               }
 
-          required = set(aliases.values())
-          missing = required.difference(artifacts)
-          if missing:
-              raise SystemExit(f"Missing API artefacts in workflow bundle: {sorted(missing)}")
           client.put_object(
               Bucket=bucket,
               Key=f"{prefix}/manifest.json",
-              Body=json.dumps({"artifacts": artifacts}, indent=2).encode(),
+              Body=json.dumps({"artifacts": artifacts}, indent=2).encode("utf-8"),
               ContentType="application/json",
           )
-          print(f"Published and checksummed {len(artifacts)} artefacts.")
+          print(f"Published and checksummed {len(artifacts)} dashboard artefacts.")
           PY
