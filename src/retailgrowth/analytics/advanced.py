@@ -165,8 +165,11 @@ def cohort_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
         data.invoice_month.dt.month-data.cohort_month.dt.month)
     counts = data.groupby(["cohort_month","cohort_age_month"]).agg(
         active_customers=("Customer ID","nunique")).reset_index()
-    sizes = (first.groupby("cohort_month").nunique().rename("cohort_size")
-             .reset_index())
+    # `first` is a Series indexed by Customer ID; cohort month is its value,
+    # not a Series column. Count customers per cohort directly from the values.
+    sizes = (first.value_counts()
+             .rename_axis("cohort_month")
+             .reset_index(name="cohort_size"))
     counts = counts.merge(sizes, on="cohort_month", how="left", validate="many_to_one")
     counts["retention"] = counts.active_customers / counts.cohort_size
     pivot = counts.pivot(index="cohort_month", columns="cohort_age_month", values="retention")
