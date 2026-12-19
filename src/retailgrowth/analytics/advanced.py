@@ -21,6 +21,34 @@ def _json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
 
+def _metric_uncertainty(folds: list[dict], section: str = "models") -> dict:
+    """Summarise metrics across temporal origins with a t interval for the mean."""
+    from scipy.stats import t as student_t
+    metric_names = ("average_precision", "roc_auc", "brier_score")
+    names = sorted({name for fold in folds for name in fold.get(section, {})})
+    summary = {}
+    for name in names:
+        summary[name] = {}
+        for metric in metric_names:
+            values = [float(fold[section][name][metric]) for fold in folds
+                      if fold.get(section, {}).get(name, {}).get(metric) is not None]
+            if not values:
+                continue
+            mean = float(np.mean(values))
+            if len(values) > 1:
+                sem = float(np.std(values, ddof=1) / np.sqrt(len(values)))
+                margin = float(student_t.ppf(0.975, df=len(values)-1) * sem)
+            else:
+                margin = None
+            summary[name][metric] = {
+                "mean_across_origins": mean,
+                "std_across_origins": float(np.std(values, ddof=1)) if len(values) > 1 else 0.0,
+                "origins": len(values),
+                "mean_95pct_t_interval": ([max(0.0, mean-margin), min(1.0, mean+margin)]
+                                           if margin is not None else None)
+            }
+    return summary
+
 def rolling_backtest(snapshot: pd.DataFrame, output_dir: Path) -> dict:
     """Use only matured training labels at each test cutoff; one independent report per origin."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -54,66 +82,87 @@ def rolling_backtest(snapshot: pd.DataFrame, output_dir: Path) -> dict:
                 "brier_score": float(brier_score_loss(yte, p)),
                 "prevalence": float(yte.mean())}
         reports.append(result)
+    valid_folds = [r for r in reports if r.get("models")]
     summary = {"method": "rolling-origin; training rows admitted only when their full 90-day label horizon matured by test cutoff",
                "feature_exclusions": sorted(EXCLUDED), "folds": reports,
+               "uncertainty_across_origins": _metric_uncertainty(valid_folds),
+               "uncertainty_method": "95% Student-t interval for mean metrics across temporal origins; origins are the sampling units.",
                "limitations": ["Customers may recur across origins as in a real repeat-customer deployment.",
-                 "Monetary features are source units and not currency-normalised.",
-                 "A small number of origins limits uncertainty estimates."]}
+                 "Temporal origins are dependent and few; intervals are descriptive, not formal independent-sample guarantees.",
+                 "Monetary features are source units and not currency-normalised."]}
     _json(output_dir / "rolling_backtest.json", summary)
     return summary
 
 def clv_analysis(transactions: pd.DataFrame, output_dir: Path) -> dict:
-    """Fit BG/NBD and Gamma-Gamma when package and model assumptions permit."""
+    """Fit BG/NBD on explicit customer-level calibration summaries and score a 90-day holdout."""
     output_dir.mkdir(parents=True, exist_ok=True)
     result = {"status": "not_fitted", "method": "BG/NBD + Gamma-Gamma",
               "monetary_unit": "unverified source units; not currency-normalised"}
     try:
         from lifetimes import BetaGeoFitter, GammaGammaFitter
-        from lifetimes.utils import summary_data_from_transaction_data
-        cutoff = transactions.InvoiceDate.max().normalize() - pd.Timedelta(days=90)
-        cal = transactions.loc[transactions.InvoiceDate <= cutoff].dropna(subset=["Customer ID"]).copy()
-        hold = transactions.loc[(transactions.InvoiceDate > cutoff) &
-                                (transactions.InvoiceDate <= cutoff + pd.Timedelta(days=90))].copy()
-        summary = summary_data_from_transaction_data(cal, "Customer ID", "InvoiceDate",
-                    monetary_value_col="LineRevenue", observation_period_end=cutoff, freq="D")
+        tx = transactions.dropna(subset=["Customer ID", "Invoice", "InvoiceDate"]).copy()
+        tx["InvoiceDate"] = pd.to_datetime(tx["InvoiceDate"]).dt.normalize()
+        data_end = tx["InvoiceDate"].max()
+        calibration_end = data_end - pd.Timedelta(days=90)
+        holdout_end = calibration_end + pd.Timedelta(days=90)
+        cal = tx.loc[tx.InvoiceDate <= calibration_end].copy()
+        hold = tx.loc[(tx.InvoiceDate > calibration_end) & (tx.InvoiceDate <= holdout_end)].copy()
+        # Use unique purchase dates; define recency and T from the same calibration end.
+        occasions = cal.drop_duplicates(["Customer ID", "InvoiceDate"])
+        purchase_dates = occasions.groupby("Customer ID").InvoiceDate.agg(
+            first_purchase="min", last_purchase="max")
+        purchase_dates["frequency"] = occasions.groupby("Customer ID").InvoiceDate.nunique() - 1
+        purchase_dates["recency"] = (
+            purchase_dates.last_purchase - purchase_dates.first_purchase).dt.days.clip(lower=0)
+        purchase_dates["T"] = (
+            calibration_end - purchase_dates.first_purchase).dt.days
+        purchase_dates["T"] = purchase_dates[["T", "recency"]].max(axis=1).clip(lower=1)
+        summary = purchase_dates[["frequency", "recency", "T"]].astype(float)
+        summary = summary.replace([np.inf, -np.inf], np.nan).dropna()
         bg = BetaGeoFitter(penalizer_coef=0.01)
         bg.fit(summary.frequency, summary.recency, summary.T)
         summary["predicted_purchases_90d"] = bg.conditional_expected_number_of_purchases_up_to_time(
             90, summary.frequency, summary.recency, summary.T)
-        positive = summary.loc[(summary.frequency > 0) & (summary.monetary_value > 0)].copy()
-        corr = float(positive[["frequency", "monetary_value"]].corr().iloc[0, 1]) if len(positive) > 2 else None
+        actual = (hold.drop_duplicates(["Customer ID", "InvoiceDate"])
+                  .groupby("Customer ID").InvoiceDate.nunique().rename("actual_holdout_purchase_days"))
+        scored = summary[["predicted_purchases_90d"]].join(actual, how="left").fillna(
+            {"actual_holdout_purchase_days": 0})
         result.update({"status": "bg_nbd_fitted", "customers_calibration": int(len(summary)),
             "customers_holdout": int(hold["Customer ID"].nunique()),
+            "calibration_end": str(calibration_end.date()), "holdout_end": str(holdout_end.date()),
             "bg_nbd_parameters": {k: float(v) for k, v in bg.params_.items()},
-            "frequency_monetary_correlation": corr})
+            "holdout_purchase_day_mae": float(mean_absolute_error(
+                scored.actual_holdout_purchase_days, scored.predicted_purchases_90d)),
+            "holdout_purchase_day_rmse": float(np.sqrt(np.mean(
+                (scored.actual_holdout_purchase_days-scored.predicted_purchases_90d)**2))),
+            "holdout_customers_scored": int(len(scored)),
+            "holdout_actual_mean_purchase_days": float(scored.actual_holdout_purchase_days.mean()),
+            "holdout_predicted_mean_purchase_days": float(scored.predicted_purchases_90d.mean())})
+        monetary = cal.groupby("Customer ID").agg(
+            frequency=("Invoice", "nunique"), monetary_value=("LineRevenue", "sum"))
+        positive = monetary.loc[(monetary.frequency > 1) & (monetary.monetary_value > 0)].copy()
+        corr = (float(positive[["frequency", "monetary_value"]].corr().iloc[0, 1])
+                if len(positive) > 2 else None)
+        result["frequency_monetary_correlation"] = corr
         if cal["Country"].nunique() > 1:
-            result["gamma_gamma_status"] = "not_fitted_currency_safety_multiple_countries; fit separately by country before monetary CLV"
+            result["gamma_gamma_status"] = "not_fitted_currency_safety_multiple_countries; fit separately by verified currency"
         elif corr is None or corr >= 0:
             result["gamma_gamma_status"] = "not_fitted_assumption_failed_positive_or_undefined_correlation"
         elif len(positive) > 30:
             gg = GammaGammaFitter(penalizer_coef=0.01)
             gg.fit(positive.frequency, positive.monetary_value)
-            positive["expected_average_profit"] = gg.conditional_expected_average_profit(
-                positive.frequency, positive.monetary_value)
             result["gamma_gamma_status"] = "fitted"
             result["gamma_gamma_parameters"] = {k: float(v) for k, v in gg.params_.items()}
-            positive["clv_90d_proxy_source_units"] = positive.expected_average_profit * positive.predicted_purchases_90d
-            positive[["expected_average_profit", "predicted_purchases_90d",
-                      "clv_90d_proxy_source_units"]].to_csv(output_dir / "clv_customer_estimates.csv")
         else:
             result["gamma_gamma_status"] = "not_fitted_insufficient_positive_repeat_customers"
-        actual = hold.groupby("Customer ID").agg(actual_holdout_orders=("Invoice", "nunique"),
-                   actual_holdout_value_source_units=("LineRevenue", "sum"))
-        predicted = summary[["predicted_purchases_90d"]].join(actual, how="left").fillna(0)
-        result["holdout_order_mae"] = float(mean_absolute_error(
-            predicted.actual_holdout_orders, predicted.predicted_purchases_90d))
-        result["holdout_customers_scored"] = int(len(predicted))
-        result["assumptions"] = ["Repeat purchasing is approximately stationary over the calibration horizon.",
-            "Transactions are positive sales only; returns/cancellations were removed upstream.",
+        result["assumptions"] = [
+            "BG/NBD frequency counts distinct customer purchase dates; same-day invoices are one purchase occasion.",
+            "Calibration and 90-day holdout windows are strictly separated.",
+            "BG/NBD estimates purchase occasions, not revenue, profit or lifetime value.",
             "Gamma-Gamma requires suitable repeat-customer monetary behaviour and negative frequency/value correlation.",
-            "CLV proxy is a 90-day source-unit estimate, not lifetime currency value or profit.",
             "Country/currency is not verified; monetary estimates must not be compared across countries."]
         result["status"] = "completed_with_diagnostics"
+        scored.to_csv(output_dir / "clv_holdout_predictions.csv", index=True)
     except Exception as exc:
         result.update({"status": "unavailable_or_fit_failed", "reason": f"{type(exc).__name__}: {exc}"})
     _json(output_dir / "clv_diagnostics.json", result)
