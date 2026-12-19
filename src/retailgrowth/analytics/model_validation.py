@@ -159,16 +159,21 @@ def build_model_validation_report(snapshot: pd.DataFrame, output_dir: Path) -> d
                 model_errors[name] = f"{type(exc).__name__}: {exc}"
 
         fold_metrics = {name: _score(y_test, prob) for name, prob in predictions.items()}
-        for name, metric in fold_metrics.items():
-            for baseline in ("prevalence_baseline", "recency_baseline"):
-                if name == baseline or baseline not in fold_metrics:
+        # Paired differences compare every available model against every other
+        # model/baseline on the exact same test customers in this temporal fold.
+        available_names = sorted(fold_metrics)
+        for name in available_names:
+            for comparator in available_names:
+                if name == comparator:
                     continue
                 for metric_name in ("average_precision", "roc_auc", "brier_score"):
-                    if metric[metric_name] is None or fold_metrics[baseline][metric_name] is None:
+                    left = fold_metrics[name][metric_name]
+                    right = fold_metrics[comparator][metric_name]
+                    if left is None or right is None:
                         continue
-                    key = f"{baseline}:{metric_name}"
+                    key = f"{comparator}:{metric_name}"
                     paired.setdefault(name, {}).setdefault(key, [])
-                    paired[name][key].append(metric[metric_name] - fold_metrics[baseline][metric_name])
+                    paired[name][key].append(left - right)
         # Segment and country summaries use each model's predictions on this same fold.
         segment = _segment_key(test)
         frequency = pd.cut(test["frequency_invoices"], [-np.inf, 1, 3, 10, np.inf],
