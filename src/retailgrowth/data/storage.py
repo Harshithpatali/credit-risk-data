@@ -108,6 +108,11 @@ def download_analytics(root: Path) -> dict:
     manifest_key = f"{prefix}/reports/hf_analytics_manifest.json"
     response = client.get_object(Bucket=bucket, Key=manifest_key)
     manifest = json.loads(response["Body"].read().decode("utf-8"))
+    # Persist the manifest locally as well: the API readiness endpoint uses it
+    # to distinguish verified Hugging Face hydration from local-only files.
+    manifest_path = root / "reports" / "hf_analytics_manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     downloaded = 0
     for item in manifest.get("files", []):
         relative = Path(item["path"])
